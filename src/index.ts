@@ -1,0 +1,135 @@
+import { Hono } from "hono";
+import type { Env } from "./types";
+import { limitsFor } from "./limits";
+import { runCollection } from "./store";
+import { isAuthorized } from "./auth";
+
+const app = new Hono<{ Bindings: Env }>();
+
+// Tudo em /api exige Cloudflare Access (ou localhost em desenvolvimento).
+app.use("/api/*", async (c, next) => {
+  if (!(await isAuthorized(c.req.raw, c.env))) return c.json({ error: "unauthorized" }, 401);
+  await next();
+});
+
+const today = () => new Date().toISOString().slice(0, 10);
+const monthStart = () => today().slice(0, 8) + "01";
+
+/** Cards de uso x limite do plano + totais de tráfego. */
+app.get("/api/overview", async (c) => {
+  const db = c.env.DB;
+  const limits = limitsFor(c.env.CF_PLAN);
+
+  const usage = await Promise.all(
+    limits.map(async (l) => {
+      let row: { v: number | null; d: string | null } | null;
+      if (l.period === "current") {
+        row = await db.prepare(
+          `SELECT SUM(value) AS v, date AS d FROM daily_metrics
+           WHERE service = ?1 AND metric = ?2
+             AND date = (SELECT MAX(date) FROM daily_metrics WHERE service = ?1 AND metric = ?2)`,
+        ).bind(l.service, l.metric).first();
+      } else {
+        const from = l.period === "day" ? today() : monthStart();
+        row = await db.prepare(
+          `SELECT SUM(value) AS v, MAX(date) AS d FROM daily_metrics
+           WHERE service = ? AND metric = ? AND date >= ?`,
+        ).bind(l.service, l.metric, from).first();
+      }
+      const used = row?.v ?? 0;
+      return { ...l, used, asOf: row?.d ?? null, pct: l.limit ? used / l.limit : 0 };
+    }),
+  );
+
+  const traffic = await db.prepare(
+    `SELECT metric, SUM(value) AS v FROM daily_metrics
+     WHERE service = 'zones' AND date >= ? GROUP BY metric`,
+  ).bind(monthStart()).all<{ metric: string; v: number }>();
+
+  const lastRun = await db.prepare(
+    "SELECT * FROM collect_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+  ).first<any>();
+
+  return c.json({
+    plan: c.env.CF_PLAN,
+    monthStart: monthStart(),
+    usage,
+    traffic: Object.fromEntries(traffic.results.map((r) => [r.metric, r.v])),
+    lastRun: lastRun ? { ...lastRun, errors: JSON.parse(lastRun.errors ?? "[]") } : null,
+  });
+});
+
+/** Série diária de uma métrica (soma de todos os recursos). */
+app.get("/api/history", async (c) => {
+  const service = c.req.query("service") ?? "workers";
+  const metric = c.req.query("metric") ?? "requests";
+  const days = Math.min(Number(c.req.query("days") ?? 30), 366);
+  const from = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
+  const rows = await c.env.DB.prepare(
+    `SELECT date, SUM(value) AS value FROM daily_metrics
+     WHERE service = ? AND metric = ? AND date >= ? GROUP BY date ORDER BY date`,
+  ).bind(service, metric, from).all();
+  return c.json({ service, metric, from, points: rows.results });
+});
+
+/** Inventário de recursos com o uso do mês por métrica. */
+app.get("/api/resources", async (c) => {
+  const db = c.env.DB;
+  const inv = await db.prepare("SELECT * FROM inventory ORDER BY service, name").all<any>();
+  const month = await db.prepare(
+    `SELECT service, resource, metric, SUM(value) AS v FROM daily_metrics
+     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys')
+     GROUP BY service, resource, metric`,
+  ).bind(monthStart()).all<any>();
+  const latest = await db.prepare(
+    `SELECT m.service, m.resource, m.metric, m.value AS v FROM daily_metrics m
+     JOIN (SELECT service, resource, metric, MAX(date) AS d FROM daily_metrics
+           WHERE metric IN ('storageBytes', 'objects', 'keys') GROUP BY service, resource, metric) x
+       ON m.service = x.service AND m.resource = x.resource AND m.metric = x.metric AND m.date = x.d`,
+  ).all<any>();
+
+  const stats = new Map<string, Record<string, number>>();
+  for (const r of [...month.results, ...latest.results]) {
+    const k = `${r.service}|${r.resource}`;
+    const s = stats.get(k) ?? {};
+    s[r.metric] = r.v;
+    stats.set(k, s);
+  }
+
+  const known = new Set<string>();
+  const out = inv.results.map((i) => {
+    known.add(`${i.service}|${i.resource_id}`);
+    return {
+      service: i.service, id: i.resource_id, name: i.name,
+      info: JSON.parse(i.info ?? "null"),
+      stats: stats.get(`${i.service}|${i.resource_id}`) ?? {},
+    };
+  });
+  // Recursos com métricas mas sem inventário (ex.: token sem permissão de listagem)
+  for (const [k, s] of stats) {
+    if (known.has(k)) continue;
+    const [service, id] = k.split("|");
+    out.push({ service, id, name: id, info: null, stats: s });
+  }
+  return c.json({ resources: out });
+});
+
+/** Coleta manual. ?days=31 faz backfill do último mês. */
+app.post("/api/collect", async (c) => {
+  if (!c.env.CF_API_TOKEN) return c.json({ error: "CF_API_TOKEN não configurado" }, 500);
+  const days = Math.min(Math.max(Number(c.req.query("days") ?? 2), 1), 31);
+  return c.json(await runCollection(c.env, days));
+});
+
+app.get("/api/runs", async (c) => {
+  const rows = await c.env.DB.prepare("SELECT * FROM collect_runs ORDER BY id DESC LIMIT 20").all<any>();
+  return c.json({ runs: rows.results.map((r) => ({ ...r, errors: JSON.parse(r.errors ?? "[]") })) });
+});
+
+export default {
+  fetch: app.fetch,
+  // Cron: atualiza hoje e ontem (dados de ontem ainda podem chegar atrasados).
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runCollection(env, 2));
+  },
+} satisfies ExportedHandler<Env>;

@@ -1,0 +1,35 @@
+import type { Env } from "./types";
+import { collect } from "./cloudflare";
+
+/** Executa a coleta e grava no D1. */
+export async function runCollection(env: Env, days: number) {
+  const startedAt = new Date().toISOString();
+  const run = await env.DB.prepare("INSERT INTO collect_runs (started_at) VALUES (?) RETURNING id")
+    .bind(startedAt).first<{ id: number }>();
+
+  const { metrics, inventory, errors } = await collect(env, days);
+  const now = new Date().toISOString();
+
+  const stmts: D1PreparedStatement[] = [];
+  const upMetric = env.DB.prepare(
+    `INSERT INTO daily_metrics (date, service, resource, metric, value, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (date, service, resource, metric) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  );
+  for (const m of metrics) stmts.push(upMetric.bind(m.date, m.service, m.resource, m.metric, m.value ?? 0, now));
+
+  const upInv = env.DB.prepare(
+    `INSERT INTO inventory (service, resource_id, name, info, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (service, resource_id) DO UPDATE SET name = excluded.name, info = excluded.info, updated_at = excluded.updated_at`,
+  );
+  for (const i of inventory) stmts.push(upInv.bind(i.service, i.resource_id, i.name, JSON.stringify(i.info ?? null), now));
+
+  // D1 aceita lotes; divide em blocos de 100 instruções.
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+
+  await env.DB.prepare("UPDATE collect_runs SET finished_at = ?, ok = ?, rows = ?, errors = ? WHERE id = ?")
+    .bind(new Date().toISOString(), errors.length ? 0 : 1, metrics.length, JSON.stringify(errors), run!.id)
+    .run();
+
+  return { rows: metrics.length, resources: inventory.length, errors };
+}

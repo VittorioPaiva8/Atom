@@ -1,0 +1,290 @@
+// ---------- Formatação ----------
+const nf = new Intl.NumberFormat("pt-BR");
+const compact = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
+
+function fmtBytes(b) {
+  if (!b) return "0 B";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(Math.floor(Math.log10(b) / 3), u.length - 1);
+  return `${(b / 10 ** (i * 3)).toLocaleString("pt-BR", { maximumFractionDigits: i ? 1 : 0 })} ${u[i]}`;
+}
+const fmt = (v, unit, short = false) =>
+  unit === "bytes" ? fmtBytes(v) : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
+const fmtDate = (d) => {
+  const [y, m, day] = d.split("-");
+  return `${day}/${m}`;
+};
+const fmtDateTime = (iso) =>
+  new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+// ---------- Status ----------
+function status(pct, hasData) {
+  if (!hasData) return { cls: "none", icon: "–", label: "Sem dados" };
+  if (pct >= 0.9) return { cls: "critical", icon: "!", label: "Crítico" };
+  if (pct >= 0.7) return { cls: "warning", icon: "!", label: "Atenção" };
+  return { cls: "good", icon: "✓", label: "OK" };
+}
+const PERIOD = { day: "hoje (UTC)", month: "este mês", current: "atual" };
+
+// ---------- Visão geral ----------
+async function loadOverview() {
+  const o = await api("/api/overview");
+
+  document.getElementById("plan").textContent = o.plan === "paid" ? "Workers Paid" : "Free";
+  document.getElementById("traffic-period").textContent = `· desde ${fmtDate(o.monthStart)}`;
+
+  // Última coleta + erros
+  const lr = document.getElementById("last-run");
+  const alerts = [];
+  if (!o.lastRun) {
+    lr.textContent = "Nenhuma coleta ainda";
+    alerts.push(`<div class="alert warning"><div><b>Nenhum dado coletado ainda.</b> Clique em <b>Atualizar agora</b> para buscar os últimos 31 dias.</div></div>`);
+  } else {
+    lr.textContent = `Última coleta: ${fmtDateTime(o.lastRun.finished_at)}`;
+    if (o.lastRun.errors.length) {
+      alerts.push(`<div class="alert"><div><b>Algumas partes da coleta falharam</b> (geralmente falta permissão no token):
+        ${o.lastRun.errors.map((e) => `<div><b>${esc(e.step)}</b> <code>${esc(e.message)}</code></div>`).join("")}</div></div>`);
+    }
+  }
+  const crit = o.usage.filter((u) => u.pct >= 0.9 && u.used > 0);
+  if (crit.length) {
+    alerts.unshift(`<div class="alert"><div><b>Perto do limite:</b> ${crit.map((u) => esc(u.label)).join(", ")}</div></div>`);
+  }
+  document.getElementById("alerts").innerHTML = alerts.join("");
+
+  // Tráfego
+  const t = o.traffic;
+  const cacheRate = t.requests ? (t.cachedRequests ?? 0) / t.requests : 0;
+  const tiles = [
+    { k: "Requisições", v: compact.format(t.requests ?? 0), n: `${nf.format(t.requests ?? 0)} no total` },
+    { k: "Banda", v: fmtBytes(t.bytes ?? 0), n: `${fmtBytes(t.cachedBytes ?? 0)} servidos do cache` },
+    { k: "Taxa de cache", v: `${(cacheRate * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`, n: "requisições atendidas pelo cache" },
+    { k: "Ameaças bloqueadas", v: compact.format(t.threats ?? 0), n: `${compact.format(t.pageViews ?? 0)} pageviews` },
+  ];
+  document.getElementById("traffic").innerHTML = tiles
+    .map((x) => `<div class="tile"><div class="k">${x.k}</div><div class="v">${x.v}</div><div class="n">${x.n}</div></div>`)
+    .join("");
+
+  // Cards de uso
+  document.getElementById("usage").innerHTML = o.usage
+    .map((u) => {
+      const s = status(u.pct, u.asOf != null);
+      const w = Math.min(u.pct, 1) * 100;
+      const color = s.cls === "none" ? "var(--track)" : `var(--${s.cls})`;
+      return `<div class="card">
+        <div class="row"><span class="label">${esc(u.label)}</span><span class="period">${PERIOD[u.period]}</span></div>
+        <div class="val"><b>${fmt(u.used, u.unit, true)}</b> de ${fmt(u.limit, u.unit, true)}</div>
+        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${u.limit}" aria-valuenow="${u.used}" aria-label="${esc(u.label)}">
+          <span style="width:${w}%;background:${color}"></span></div>
+        <div class="row">
+          <span class="status ${s.cls}"><span class="dot" aria-hidden="true">${s.icon}</span>${s.label}</span>
+          <span class="period">${(u.pct * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+// ---------- Histórico ----------
+const METRICS = [
+  { service: "zones", metric: "requests", label: "Sites · requisições", unit: "count" },
+  { service: "zones", metric: "bytes", label: "Sites · banda", unit: "bytes" },
+  { service: "zones", metric: "threats", label: "Sites · ameaças", unit: "count" },
+  { service: "workers", metric: "requests", label: "Workers · requisições", unit: "count" },
+  { service: "workers", metric: "errors", label: "Workers · erros", unit: "count" },
+  { service: "d1", metric: "rowsRead", label: "D1 · linhas lidas", unit: "count" },
+  { service: "d1", metric: "rowsWritten", label: "D1 · linhas escritas", unit: "count" },
+  { service: "d1", metric: "storageBytes", label: "D1 · armazenamento", unit: "bytes" },
+  { service: "r2", metric: "storageBytes", label: "R2 · armazenamento", unit: "bytes" },
+  { service: "r2", metric: "classA", label: "R2 · operações Classe A", unit: "count" },
+  { service: "r2", metric: "classB", label: "R2 · operações Classe B", unit: "count" },
+  { service: "kv", metric: "reads", label: "KV · leituras", unit: "count" },
+  { service: "kv", metric: "writes", label: "KV · escritas", unit: "count" },
+];
+let chartDays = 30;
+const sel = document.getElementById("metric");
+sel.innerHTML = METRICS.map((m, i) => `<option value="${i}">${m.label}</option>`).join("");
+sel.addEventListener("change", loadChart);
+document.querySelectorAll("[data-days]").forEach((b) =>
+  b.addEventListener("click", () => {
+    document.querySelectorAll("[data-days]").forEach((x) => x.classList.toggle("on", x === b));
+    chartDays = Number(b.dataset.days);
+    loadChart();
+  }),
+);
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+async function loadChart() {
+  const m = METRICS[Number(sel.value)];
+  const h = await api(`/api/history?service=${m.service}&metric=${m.metric}&days=${chartDays}`);
+
+  // Preenche dias sem dado com 0 (exceto armazenamento, que fica com lacuna)
+  const byDate = new Map(h.points.map((p) => [p.date, p.value]));
+  const pts = [];
+  for (let i = chartDays - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10);
+    const v = byDate.get(d);
+    pts.push({ date: d, value: v ?? (m.unit === "bytes" ? null : 0) });
+  }
+
+  const total = pts.reduce((a, p) => a + (p.value ?? 0), 0);
+  const last = [...pts].reverse().find((p) => p.value != null);
+  document.getElementById("chart-title").innerHTML =
+    `${esc(m.label)} <span class="muted">· ${m.unit === "bytes" && m.metric === "storageBytes"
+      ? `atual ${fmt(last?.value ?? 0, m.unit)}`
+      : `total ${fmt(total, m.unit)} em ${chartDays} dias`}</span>`;
+
+  document.getElementById("chart-table").innerHTML = `<table><thead><tr><th>Dia</th><th class="num">Valor</th></tr></thead><tbody>
+    ${pts.slice().reverse().map((p) => `<tr><td>${fmtDate(p.date)}</td><td class="num">${p.value == null ? "—" : fmt(p.value, m.unit)}</td></tr>`).join("")}
+  </tbody></table>`;
+
+  drawLine(document.getElementById("chart"), pts, m.unit);
+}
+
+function drawLine(el, pts, unit) {
+  const has = pts.some((p) => p.value);
+  if (!has) {
+    el.innerHTML = `<div class="empty">Sem dados nesse período.</div>`;
+    return;
+  }
+  const W = el.clientWidth, H = el.clientHeight;
+  const pad = { l: 56, r: 12, t: 12, b: 26 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const max = niceMax(Math.max(...pts.map((p) => p.value ?? 0)));
+  const x = (i) => pad.l + (pts.length === 1 ? iw / 2 : (i / (pts.length - 1)) * iw);
+  const y = (v) => pad.t + ih - (v / max) * ih;
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
+  const step = Math.ceil(pts.length / Math.max(2, Math.floor(iw / 70)));
+
+  // Segmentos contínuos (armazenamento pode ter lacunas)
+  const segs = [];
+  let cur = [];
+  pts.forEach((p, i) => {
+    if (p.value == null) { if (cur.length) segs.push(cur); cur = []; }
+    else cur.push([x(i), y(p.value)]);
+  });
+  if (cur.length) segs.push(cur);
+  const line = segs.map((s) => "M" + s.map((q) => q.join(",")).join("L")).join("");
+  const area = segs.map((s) => `M${s[0][0]},${y(0)}L` + s.map((q) => q.join(",")).join("L") + `L${s[s.length - 1][0]},${y(0)}Z`).join("");
+
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de linha">
+    <g class="grid">${ticks.map((t) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}"/>`).join("")}</g>
+    <g class="axis">
+      ${ticks.map((t) => `<text x="${pad.l - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, unit, true)}</text>`).join("")}
+      ${pts.map((p, i) => ((pts.length - 1 - i) % step === 0 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${fmtDate(p.date)}</text>` : "")).join("")}
+    </g>
+    <path class="area" d="${area}"/>
+    <path class="line" d="${line}"/>
+    <line class="cross" y1="${pad.t}" y2="${pad.t + ih}" visibility="hidden"/>
+    <circle class="pt" r="4.5" visibility="hidden"/>
+    <rect x="${pad.l}" y="0" width="${iw}" height="${H}" fill="transparent"/>
+  </svg>`;
+
+  const svg = el.querySelector("svg");
+  const cross = svg.querySelector(".cross");
+  const dot = svg.querySelector(".pt");
+  const tip = document.getElementById("tooltip");
+  const hide = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("pointermove", (ev) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((ev.clientX - r.left) / r.width) * W;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - pad.l) / iw) * (pts.length - 1))));
+    const p = pts[i];
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    if (p.value != null) {
+      dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(p.value)); dot.setAttribute("visibility", "visible");
+    } else dot.setAttribute("visibility", "hidden");
+    tip.innerHTML = `<div class="muted">${fmtDate(p.date)}</div><b>${p.value == null ? "sem dado" : fmt(p.value, unit)}</b>`;
+    tip.hidden = false;
+    const tx = ev.clientX + 14, tw = tip.offsetWidth;
+    tip.style.left = `${tx + tw > window.innerWidth ? ev.clientX - tw - 14 : tx}px`;
+    tip.style.top = `${ev.clientY - 40}px`;
+  });
+}
+
+// ---------- Recursos ----------
+const RES = {
+  zones: { label: "Sites", cols: [["requests", "Requisições (mês)", "count"], ["bytes", "Banda (mês)", "bytes"], ["threats", "Ameaças (mês)", "count"]], info: (i) => i?.plan ?? "" },
+  workers: { label: "Workers", cols: [["requests", "Requisições (mês)", "count"], ["errors", "Erros (mês)", "count"]], info: (i) => (i?.modified_on ? `atualizado ${fmtDateTime(i.modified_on)}` : "") },
+  d1: { label: "D1", cols: [["storageBytes", "Tamanho", "bytes"], ["rowsRead", "Linhas lidas (mês)", "count"], ["rowsWritten", "Linhas escritas (mês)", "count"]], info: () => "" },
+  r2: { label: "R2", cols: [["storageBytes", "Tamanho", "bytes"], ["objects", "Objetos", "count"], ["classA", "Classe A (mês)", "count"], ["classB", "Classe B (mês)", "count"]], info: (i) => i?.location ?? "" },
+  kv: { label: "KV", cols: [["storageBytes", "Tamanho", "bytes"], ["keys", "Chaves", "count"], ["reads", "Leituras (mês)", "count"], ["writes", "Escritas (mês)", "count"]], info: () => "" },
+  pages: { label: "Pages", cols: [], info: (i) => (i?.last_deploy ? `deploy ${fmtDateTime(i.last_deploy)} · ${i.last_status ?? "?"}${i.branch ? ` · ${i.branch}` : ""}` : "") },
+};
+let resources = [];
+let resTab = "zones";
+
+function renderResources() {
+  document.getElementById("res-tabs").innerHTML = Object.entries(RES)
+    .map(([k, v]) => {
+      const n = resources.filter((r) => r.service === k).length;
+      return `<button data-tab="${k}" class="${k === resTab ? "on" : ""}">${v.label} <span class="muted">${n}</span></button>`;
+    })
+    .join("");
+  document.querySelectorAll("[data-tab]").forEach((b) =>
+    b.addEventListener("click", () => { resTab = b.dataset.tab; renderResources(); }),
+  );
+
+  const def = RES[resTab];
+  const rows = resources.filter((r) => r.service === resTab);
+  if (!rows.length) {
+    document.getElementById("resources").innerHTML = `<div class="empty" style="padding:24px">Nenhum recurso encontrado.</div>`;
+    return;
+  }
+  const sortKey = def.cols[0]?.[0];
+  if (sortKey) rows.sort((a, b) => (b.stats[sortKey] ?? 0) - (a.stats[sortKey] ?? 0));
+  document.getElementById("resources").innerHTML = `<table>
+    <thead><tr><th>Nome</th><th>Detalhes</th>${def.cols.map((c) => `<th class="num">${c[1]}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>
+      <td><b>${esc(r.name)}</b></td>
+      <td>${def.info(r.info) ? `<span class="chip">${esc(def.info(r.info))}</span>` : ""}</td>
+      ${def.cols.map((c) => `<td class="num">${r.stats[c[0]] == null ? "—" : fmt(r.stats[c[0]], c[2])}</td>`).join("")}
+    </tr>`).join("")}</tbody></table>`;
+}
+
+async function loadResources() {
+  resources = (await api("/api/resources")).resources;
+  renderResources();
+}
+
+// ---------- Coleta manual ----------
+document.getElementById("btn-collect").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = "Coletando…";
+  try {
+    // Primeira coleta faz backfill de 31 dias; depois só hoje e ontem.
+    const first = document.getElementById("last-run").textContent.startsWith("Nenhuma");
+    await api(`/api/collect?days=${first ? 31 : 2}`, { method: "POST" });
+    await loadAll();
+  } catch (err) {
+    alert(`Falha na coleta: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Atualizar agora";
+  }
+});
+
+async function loadAll() {
+  await Promise.all([loadOverview(), loadChart(), loadResources()]);
+}
+let rt;
+window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(loadChart, 150); });
+loadAll().catch((e) => {
+  document.getElementById("alerts").innerHTML = `<div class="alert"><div><b>Erro ao carregar:</b> <code>${esc(e.message)}</code></div></div>`;
+});

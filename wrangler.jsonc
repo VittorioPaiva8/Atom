@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "atom",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // Coleta automática a cada hora
+  "triggers": { "crons": ["7 * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "atom",
+      "database_id": "COLE_AQUI_O_ID_DO_D1",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // ID da conta Cloudflare (painel > Workers & Pages > Account ID)
+    "CF_ACCOUNT_ID": "COLE_AQUI_O_ACCOUNT_ID",
+    // "free" ou "paid" (Workers Paid) — define os limites mostrados no painel
+    "CF_PLAN": "free",
+    // Cloudflare Access: nome do time (xxx.cloudflareaccess.com) e AUD da aplicação.
+    // Deixe vazio só em desenvolvimento local.
+    "ACCESS_TEAM": "",
+    "ACCESS_AUD": ""
+  }
+  // Segredo: npx wrangler secret put CF_API_TOKEN
+}

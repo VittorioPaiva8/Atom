@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Atom · Central do Admin</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">⚛</span>
+      <div>
+        <h1>Atom</h1>
+        <p class="sub">Central do admin · Cloudflare</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="last-run" class="muted">—</span>
+      <button id="btn-collect" class="btn">Atualizar agora</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="alerts"></div>
+
+    <section>
+      <div class="section-head">
+        <h2>Tráfego dos sites <span class="muted" id="traffic-period"></span></h2>
+      </div>
+      <div class="tiles" id="traffic"></div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Uso x limite do plano <span class="badge" id="plan"></span></h2>
+      </div>
+      <div class="cards" id="usage"></div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Histórico</h2>
+        <div class="filters">
+          <select id="metric" aria-label="Métrica"></select>
+          <div class="seg" role="group" aria-label="Período">
+            <button data-days="7">7d</button>
+            <button data-days="30" class="on">30d</button>
+            <button data-days="90">90d</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="chart-title" id="chart-title"></div>
+        <div id="chart" class="chart"></div>
+        <details class="table-view">
+          <summary>Ver como tabela</summary>
+          <div id="chart-table"></div>
+        </details>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Recursos</h2>
+        <div class="seg" role="tablist" id="res-tabs"></div>
+      </div>
+      <div class="panel"><div id="resources"></div></div>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

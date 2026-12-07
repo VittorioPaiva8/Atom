@@ -1,0 +1,25 @@
+{
+  "name": "atom",
+  "version": "1.0.0",
+  "description": "Atom — central do admin (uso da Cloudflare)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply atom --local",
+    "db:migrate": "wrangler d1 migrations apply atom --remote",
+    "seed:local": "node scripts/seed-local.mjs > .wrangler/seed.sql && wrangler d1 execute atom --local --file .wrangler/seed.sql",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc"
+  },
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261205.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.1"
+  },
+  "dependencies": {
+    "hono": "^4.13.23",
+    "jose": "^6.3.0"
+  },
+  "private": true
+}
