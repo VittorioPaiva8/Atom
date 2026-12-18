@@ -60,6 +60,22 @@ jobs:
         if: steps.check.outputs.ok == 'true'
         run: npm run typecheck
 
+      - name: Diagnóstico dos tokens (não mostra valores)
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          api() { curl -s -H "Authorization: Bearer $1" "https://api.cloudflare.com/client/v4$2"; }
+          resumo() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);const r=j.result;let extra="";if(Array.isArray(r))extra=" | contas: "+r.map(a=>a.name+(a.id===process.env.CLOUDFLARE_ACCOUNT_ID?" (= ACCOUNT_ID)":"")).join(", ");else if(r&&r.status)extra=" | status: "+r.status;console.log((j.success?"OK":"FALHOU")+extra+(j.errors&&j.errors.length?" | erros: "+j.errors.map(e=>e.code+" "+e.message).join("; "):""))}catch(e){console.log("resposta inválida")}})'; }
+          for nome in CLOUDFLARE_API_TOKEN CF_API_TOKEN; do
+            v="${!nome}"
+            limpo=$(printf '%s' "$v" | tr -d '[:space:]')
+            echo "== $nome: ${#v} caracteres$([ "$v" != "$limpo" ] && echo ' (TEM ESPAÇO/QUEBRA DE LINHA!)')"
+            echo -n "   token de usuário  (/user/tokens/verify): "; api "$limpo" /user/tokens/verify | resumo
+            echo -n "   token de conta    (/accounts/ID/tokens/verify): "; api "$limpo" "/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | resumo
+            echo -n "   contas visíveis   (/accounts): "; api "$limpo" /accounts | resumo
+          done
+          a="$CLOUDFLARE_ACCOUNT_ID"
+          echo "== CLOUDFLARE_ACCOUNT_ID: ${#a} caracteres, formato $(printf '%s' "$a" | grep -Eq '^[0-9a-f]{32}$' && echo 'OK (32 hex)' || echo 'ERRADO (esperado 32 caracteres 0-9 a-f)')"
+
       - name: Criar banco D1 (se ainda não existir)
         if: steps.check.outputs.ok == 'true'
         id: d1
