@@ -134,3 +134,40 @@ export async function collectPostgres(env: Env) {
   }
   return { metrics, inventory, errors, samples };
 }
+
+/** Leitura instantânea da VM para o modo "Ao vivo" (sem gravar nada). */
+export async function liveVm(env: Env) {
+  if (!env.HD_VM) return null;
+  const client = new Client({ connectionString: env.HD_VM.connectionString, connectionTimeoutMillis: 10_000, statement_timeout: 8_000 });
+  await client.connect();
+  try {
+    const conns = await client.query<{ state: string | null; n: string }>(
+      `SELECT state, count(*)::text AS n FROM pg_stat_activity WHERE backend_type = 'client backend' GROUP BY state`,
+    );
+    const byDb = await client.query<{ datname: string; n: string }>(
+      `SELECT datname, count(*)::text AS n FROM pg_stat_activity
+        WHERE backend_type = 'client backend' AND datname IS NOT NULL GROUP BY datname ORDER BY 2 DESC`,
+    );
+    const max = await client.query<{ m: string }>(`SELECT current_setting('max_connections') AS m`);
+    let sistema: any = null;
+    let cpu: any = null;
+    try { sistema = (await client.query(`SELECT * FROM public.atom_sistema()`)).rows[0] ?? null; } catch {}
+    try { cpu = (await client.query(`SELECT * FROM public.atom_cpu()`)).rows[0] ?? null; } catch {}
+
+    const total = conns.rows.reduce((a, r) => a + Number(r.n), 0);
+    const active = conns.rows.filter((r) => r.state === "active").reduce((a, r) => a + Number(r.n), 0);
+    return {
+      at: new Date().toISOString(),
+      connections: { total, active, idle: total - active, max: Number(max.rows[0].m), porBanco: byDb.rows.map((r) => ({ banco: r.datname, n: Number(r.n) })) },
+      memTotal: sistema ? Number(sistema.mem_total) : null,
+      memUsed: sistema ? Number(sistema.mem_total) - Number(sistema.mem_disponivel) : null,
+      load1: sistema ? Number(sistema.carga_1min) : null,
+      cpus: sistema ? Number(sistema.cpus) : null,
+      uptimeSec: sistema ? Number(sistema.ligado_seg) : null,
+      // contadores acumulados de CPU: o navegador calcula o % pela diferença entre duas leituras
+      cpuTicks: cpu ? { total: Number(cpu.total), ocioso: Number(cpu.ocioso) } : null,
+    };
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
