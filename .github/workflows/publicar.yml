@@ -43,10 +43,10 @@ jobs:
             echo "::warning::ACCESS_TEAM/ACCESS_AUD vazios: o painel abre, mas a API não responde até configurar o Cloudflare Access."
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.check.outputs.ok == 'true'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.check.outputs.ok == 'true'
         with:
           node-version: 22
@@ -64,12 +64,17 @@ jobs:
         if: steps.check.outputs.ok == 'true'
         id: d1
         run: |
-          set -euo pipefail
-          id=$(npx wrangler d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})')
+          set -uo pipefail
+          achar_id() {
+            out=$(npx wrangler d1 list --json 2>&1) || { echo "$out"; echo "::error::wrangler d1 list falhou (veja acima; geralmente é permissão do CLOUDFLARE_API_TOKEN)"; exit 1; }
+            # O wrangler pode imprimir avisos antes do JSON: pega só a partir do primeiro "["
+            printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("[");if(i<0){console.error(s);process.exit(2)}const j=JSON.parse(s.slice(i));const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})' || { echo "::error::Resposta inesperada do wrangler d1 list"; exit 1; }
+          }
+          id=$(achar_id) || { echo "$id"; exit 1; }
           if [ -z "$id" ]; then
             echo "Criando banco D1 atom..."
-            npx wrangler d1 create atom
-            id=$(npx wrangler d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})')
+            npx wrangler d1 create atom || { echo "::error::Não consegui criar o banco D1 (permissão D1: Edit?)"; exit 1; }
+            id=$(achar_id) || { echo "$id"; exit 1; }
           fi
           [ -n "$id" ] || { echo "::error::Não consegui obter o ID do banco D1 atom"; exit 1; }
           echo "Banco D1 atom: $id"
