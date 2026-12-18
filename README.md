@@ -47,6 +47,13 @@ Em **Settings → Secrets and variables → Actions** cadastre:
 | `ATOM_VM_DB_USER` / `ATOM_VM_DB_PASSWORD` | Secret (opcional) | Usuário só leitura do Atom no Postgres da VM (`GRANT pg_monitor`) |
 | `SUPABASE_DB_URL` | Secret (opcional) | Conexão do Supabase (Session pooler), de preferência com usuário só leitura |
 | `SUPABASE_NOME` / `SUPABASE_PLANO` | Variable (opcional) | Nome exibido (ex.: CAPFLOW) e `free` ou `pro` |
+| `ATOM_VM_BANCOS` | Variable (opcional) | Bancos da VM para o raio-x, separados por vírgula (ex.: `alicerce,permutas`). Cria um Hyperdrive por banco |
+| `ALERTA_GCHAT_WEBHOOK` | Secret (opcional) | Webhook de um espaço do Google Chat para receber os alertas |
+| `ATOM_SITES` | Variable (opcional) | Endereços extras para monitorar (os Workers da conta já são descobertos sozinhos) |
+| `ALERTA_RAM` / `ALERTA_DISCO` / `ALERTA_CPU` / `ALERTA_CONEXOES` | Variable (opcional) | Limites em % (padrão 90 / 85 / 90 / 85) |
+
+Funções opcionais na VM (rodar no pgAdmin, banco `postgres`, como superusuário): `scripts/vm-atom-sistema.sql`
+(RAM, CPU, tempo ligado), `scripts/vm-atom-cpu.sql` (CPU em % no Ao vivo) e `scripts/vm-atom-disco.sql` (disco).
 | `ACCESS_TEAM` | Variable (opcional) | Só se for usar o Cloudflare Access em vez da senha |
 | `ACCESS_AUD` | Variable (opcional) | Só se for usar o Cloudflare Access em vez da senha |
 

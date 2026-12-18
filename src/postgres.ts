@@ -87,6 +87,20 @@ async function snapshot(connectionString: string, service: "pg_vm" | "pg_supa", 
       sample = { service, mem_used: null, mem_total: null, load1: null, connections: Number(s.total) };
     }
 
+    // Disco da partição dos dados: função public.atom_disco() (opcional)
+    if (service === "pg_vm") {
+      try {
+        const d = (await client.query(`SELECT * FROM public.atom_disco()`)).rows[0];
+        if (d) {
+          const used = Number(d.disco_usado), free = Number(d.disco_livre);
+          add(SERVER, "diskTotal", used + free); // como o df: usado + disponível
+          add(SERVER, "diskUsed", used);
+        }
+      } catch {
+        // função ainda não criada
+      }
+    }
+
     let fileBytes: number | null = null;
     if (service === "pg_supa") {
       try {
@@ -148,7 +162,21 @@ export async function liveVm(env: Env) {
       `SELECT datname, count(*)::text AS n FROM pg_stat_activity
         WHERE backend_type = 'client backend' AND datname IS NOT NULL GROUP BY datname ORDER BY 2 DESC`,
     );
-    const max = await client.query<{ m: string }>(`SELECT current_setting('max_connections') AS m`);
+    const max = await client.query<{ m: string; started: string }>(
+      `SELECT current_setting('max_connections') AS m, pg_postmaster_start_time()::text AS started`,
+    );
+    // Consultas rodando há mais de 2 s e quem está esperando trava (lock)
+    const lentas = await client.query(
+      `SELECT pid, datname AS banco, usename AS usuario, application_name AS app, state,
+              extract(epoch FROM now() - query_start)::float AS segundos,
+              wait_event_type AS espera, left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 300) AS sql,
+              cardinality(pg_blocking_pids(pid)) AS bloqueado_por
+         FROM pg_stat_activity
+        WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
+          AND state <> 'idle' AND query_start < now() - interval '2 seconds'
+        ORDER BY query_start
+        LIMIT 20`,
+    );
     let sistema: any = null;
     let cpu: any = null;
     try { sistema = (await client.query(`SELECT * FROM public.atom_sistema()`)).rows[0] ?? null; } catch {}
@@ -158,6 +186,11 @@ export async function liveVm(env: Env) {
     const active = conns.rows.filter((r) => r.state === "active").reduce((a, r) => a + Number(r.n), 0);
     return {
       at: new Date().toISOString(),
+      pgStartedAt: max.rows[0].started,
+      lentas: lentas.rows.map((q: any) => ({
+        pid: q.pid, banco: q.banco, usuario: q.usuario, app: q.app, estado: q.state,
+        segundos: Number(q.segundos), espera: q.espera, sql: q.sql, travada: Number(q.bloqueado_por) > 0,
+      })),
       connections: { total, active, idle: total - active, max: Number(max.rows[0].m), porBanco: byDb.rows.map((r) => ({ banco: r.datname, n: Number(r.n) })) },
       memTotal: sistema ? Number(sistema.mem_total) : null,
       memUsed: sistema ? Number(sistema.mem_total) - Number(sistema.mem_disponivel) : null,

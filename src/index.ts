@@ -3,6 +3,10 @@ import type { Env } from "./types";
 import { limitsFor } from "./limits";
 import { runCollection } from "./store";
 import { liveVm } from "./postgres";
+import { computeUsage } from "./usage";
+import { checkSites } from "./sites";
+import { raioxReport } from "./raiox";
+import { activeAlerts, evaluateAlerts, sendChat } from "./alerts";
 import { authMode, checkPassword, createSession, isAuthorized, SESSION_COOKIE, SESSION_HOURS } from "./auth";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -67,26 +71,7 @@ app.get("/api/overview", async (c) => {
   const db = c.env.DB;
   const limits = limitsFor(c.env.CF_PLAN);
 
-  const usage = await Promise.all(
-    limits.map(async (l) => {
-      let row: { v: number | null; d: string | null } | null;
-      if (l.period === "current") {
-        row = await db.prepare(
-          `SELECT SUM(value) AS v, date AS d FROM daily_metrics
-           WHERE service = ?1 AND metric = ?2
-             AND date = (SELECT MAX(date) FROM daily_metrics WHERE service = ?1 AND metric = ?2)`,
-        ).bind(l.service, l.metric).first();
-      } else {
-        const from = l.period === "day" ? today() : monthStart();
-        row = await db.prepare(
-          `SELECT SUM(value) AS v, MAX(date) AS d FROM daily_metrics
-           WHERE service = ? AND metric = ? AND date >= ?`,
-        ).bind(l.service, l.metric, from).first();
-      }
-      const used = row?.v ?? 0;
-      return { ...l, used, asOf: row?.d ?? null, pct: l.limit ? used / l.limit : 0 };
-    }),
-  );
+  const usage = await computeUsage(c.env);
 
   // Bancos Postgres (VM e Supabase): último valor medido do servidor
   const pgLatest = await db.prepare(
@@ -111,6 +96,7 @@ app.get("/api/overview", async (c) => {
   card("pg_vm", "memUsedAvg", "VM · RAM média", "bytes", vmMem);
   card("pg_vm", "memUsedMax", "VM · RAM pico", "bytes", vmMem);
   card("pg_vm", "loadAvg", "VM · CPU carga média", "load", vmCpus);
+  card("pg_vm", "diskUsed", "VM · disco", "bytes", pg("pg_vm", "diskTotal")?.v ?? null);
   card("pg_vm", "storageBytes", "Postgres VM · tamanho total", "bytes", null);
   card("pg_vm", "connections", "Postgres VM · conexões", "count", vmMax);
   card("pg_supa", "storageBytes", "Supabase · banco", "bytes", supaPaid ? 8000 * MB : 500 * MB);
@@ -143,6 +129,7 @@ app.get("/api/overview", async (c) => {
         }
       : null,
     supabasePlan: supaPaid ? "pro" : "free",
+    disco: await diskForecast(c.env),
     traffic: Object.fromEntries(traffic.results.map((r) => [r.metric, r.v])),
     lastRun: lastRun ? { ...lastRun, errors: JSON.parse(lastRun.errors ?? "[]") } : null,
   });
@@ -173,13 +160,13 @@ app.get("/api/resources", async (c) => {
   const inv = await db.prepare("SELECT * FROM inventory ORDER BY service, name").all<any>();
   const month = await db.prepare(
     `SELECT service, resource, metric, SUM(value) AS v FROM daily_metrics
-     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax')
+     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax', 'diskTotal', 'diskUsed')
      GROUP BY service, resource, metric`,
   ).bind(monthStart()).all<any>();
   const latest = await db.prepare(
     `SELECT m.service, m.resource, m.metric, m.value AS v FROM daily_metrics m
      JOIN (SELECT service, resource, metric, MAX(date) AS d FROM daily_metrics
-           WHERE metric IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax') GROUP BY service, resource, metric) x
+           WHERE metric IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax', 'diskTotal', 'diskUsed') GROUP BY service, resource, metric) x
        ON m.service = x.service AND m.resource = x.resource AND m.metric = x.metric AND m.date = x.d`,
   ).all<any>();
 
@@ -221,10 +208,77 @@ app.get("/api/runs", async (c) => {
   return c.json({ runs: rows.results.map((r) => ({ ...r, errors: JSON.parse(r.errors ?? "[]") })) });
 });
 
+/** Previsão de quando o disco da VM enche, pela tendência dos últimos 30 dias. */
+async function diskForecast(env: Env) {
+  const rows = (await env.DB.prepare(
+    `SELECT date, metric, value FROM daily_metrics WHERE service = 'pg_vm' AND resource = '_servidor'
+       AND metric IN ('diskUsed', 'diskTotal') AND date >= ? ORDER BY date`,
+  ).bind(new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10)).all<{ date: string; metric: string; value: number }>()).results;
+  const used = rows.filter((r) => r.metric === "diskUsed");
+  const total = rows.filter((r) => r.metric === "diskTotal").at(-1)?.value;
+  if (!used.length || !total) return null;
+  const last = used[used.length - 1].value;
+  let perDay: number | null = null;
+  if (used.length >= 3) {
+    const xs = used.map((r) => Date.parse(r.date) / 86400_000), ys = used.map((r) => r.value);
+    const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+    const num = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0), den = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+    perDay = den ? num / den : null;
+  }
+  const diasParaEncher = perDay && perDay > 0 ? (total - last) / perDay : null;
+  return { usado: last, total, livre: total - last, crescimentoDia: perDay, diasParaEncher, diasDeDados: used.length };
+}
+
+/** A cada 5 min: testa os sistemas, lê a VM e avalia os alertas. */
+async function monitor(env: Env) {
+  const sites = await checkSites(env).catch(() => []);
+  let live = null, liveError: string | null = null;
+  if (env.HD_VM) {
+    try { live = await liveVm(env); } catch (e) { liveError = e instanceof Error ? e.message : String(e); }
+  }
+  await evaluateAlerts(env, live, liveError, sites);
+  return { sites: sites.length, live: !!live, liveError };
+}
+
+/** Status dos sistemas: último teste, disponibilidade 24 h e 7 dias, última queda. */
+app.get("/api/sites", async (c) => {
+  const db = c.env.DB;
+  const d1 = new Date(Date.now() - 86400_000).toISOString(), d7 = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const rows = await db.prepare(
+    `SELECT s.url, s.name, s.origem,
+            (SELECT ok FROM site_checks WHERE url = s.url ORDER BY at DESC LIMIT 1) AS ok,
+            (SELECT status FROM site_checks WHERE url = s.url ORDER BY at DESC LIMIT 1) AS status,
+            (SELECT ms FROM site_checks WHERE url = s.url ORDER BY at DESC LIMIT 1) AS ms,
+            (SELECT erro FROM site_checks WHERE url = s.url ORDER BY at DESC LIMIT 1) AS erro,
+            (SELECT at FROM site_checks WHERE url = s.url ORDER BY at DESC LIMIT 1) AS ultimo,
+            (SELECT AVG(ok) FROM site_checks WHERE url = s.url AND at >= ?1) AS up24,
+            (SELECT AVG(ok) FROM site_checks WHERE url = s.url AND at >= ?2) AS up7,
+            (SELECT AVG(ms) FROM site_checks WHERE url = s.url AND at >= ?1 AND ok = 1) AS ms24,
+            (SELECT MAX(at) FROM site_checks WHERE url = s.url AND ok = 0) AS ultimaQueda
+       FROM monitored_sites s ORDER BY s.name`,
+  ).bind(d1, d7).all();
+  return c.json({ sites: rows.results });
+});
+
+app.get("/api/raiox", async (c) => c.json(await raioxReport(c.env)));
+
+app.get("/api/alertas", async (c) =>
+  c.json({ ativos: await activeAlerts(c.env), canal: c.env.ALERTA_GCHAT_WEBHOOK ? "Google Chat" : null }));
+
+app.post("/api/alertas/teste", async (c) => {
+  if (!c.env.ALERTA_GCHAT_WEBHOOK) return c.json({ error: "Webhook do Google Chat não configurado (secret ALERTA_GCHAT_WEBHOOK)" }, 400);
+  const ok = await sendChat(c.env, "🧪 *Atom:* teste de alerta. Se você está lendo isto, os avisos vão chegar aqui.");
+  return ok ? c.json({ ok }) : c.json({ error: "O Google Chat recusou a mensagem. Confira o webhook." }, 502);
+});
+
+/** Roda o monitor na hora (testes dos sistemas + alertas). */
+app.post("/api/monitor", async (c) => c.json(await monitor(c.env)));
+
 export default {
   fetch: app.fetch,
   // Cron: atualiza hoje e ontem (dados de ontem ainda podem chegar atrasados).
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runCollection(env, 2));
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (controller.cron === "*/5 * * * *") ctx.waitUntil(monitor(env));
+    else ctx.waitUntil(runCollection(env, 2));
   },
 } satisfies ExportedHandler<Env>;

@@ -140,6 +140,12 @@ async function loadOverview() {
     { k: "RAM agora", v: vm.memUsed == null ? "—" : fmtBytes(vm.memUsed), n: vm.memTotal ? `de ${fmtBytes(vm.memTotal)} (${Math.round((vm.memUsed / vm.memTotal) * 100)}%)` : "—" },
     { k: "CPU agora", v: vm.load1 == null ? "—" : fmt(vm.load1, "load"), n: vm.cpus ? `carga de 1 min · ${vm.cpus} núcleos` : "—" },
   ] : [];
+  const dk = o.disco;
+  if (vm) vmTiles.push(dk
+    ? { k: "Disco livre", v: fmtBytes(dk.livre), n: `de ${fmtBytes(dk.total)} · ` + (dk.diasParaEncher != null
+        ? `enche em ~${dk.diasParaEncher > 3650 ? "mais de 10 anos" : Math.round(dk.diasParaEncher) + " dias"} (+${fmtBytes(dk.crescimentoDia)}/dia)`
+        : dk.diasDeDados < 3 ? "previsão após 3 dias de dados" : "sem tendência de crescimento") }
+    : { k: "Disco livre", v: "—", n: "falta a função atom_disco() na VM" });
   const vt = document.getElementById("vm-tiles");
   vt.hidden = !vmTiles.length;
   vt.innerHTML = vmTiles.map((x) => `<div class="tile"><div class="k">${x.k}</div><div class="v">${x.v}</div><div class="n">${esc(x.n)}</div></div>`).join("");
@@ -397,6 +403,15 @@ async function liveTick() {
     document.getElementById("live-tiles").innerHTML = tiles.map((x) =>
       `<div class="tile"><div class="k">${x.k}</div>${x.v !== "" ? `<div class="v">${x.v}</div>` : ""}${x.n ? `<div class="n">${esc(x.n)}</div>` : ""}${x.s ?? ""}${x.extra ?? ""}</div>`).join("");
     document.getElementById("live-status").textContent = `· ${new Date(r.at).toLocaleTimeString("pt-BR")}`;
+    const lentas = r.lentas ?? [];
+    document.getElementById("live-lentas").innerHTML = lentas.length
+      ? `<table><thead><tr><th>Banco</th><th>Usuário / app</th><th class="num">Rodando há</th><th>Situação</th><th>SQL</th></tr></thead><tbody>${lentas.map((q) => `<tr>
+          <td><b>${esc(q.banco)}</b></td>
+          <td>${esc(q.usuario ?? "")}${q.app ? ` <span class="muted">${esc(q.app)}</span>` : ""}</td>
+          <td class="num ${q.segundos > 60 ? "bad-txt" : q.segundos > 10 ? "warn-txt" : ""}">${fmtDuration(q.segundos) === "0 min" ? `${Math.round(q.segundos)} s` : fmtDuration(q.segundos)}</td>
+          <td>${q.travada ? `<span class="bad-txt">travada esperando outra</span>` : q.espera ? esc(q.espera) : esc(q.estado)}</td>
+          <td><div class="sql" title="${esc(q.sql)}">${esc(q.sql)}</div></td></tr>`).join("")}</tbody></table>`
+      : `<div class="empty" style="padding:16px">Nenhuma consulta lenta agora. 👍</div>`;
   } catch (e) {
     document.getElementById("live-status").textContent = `· erro: ${e.body?.error ?? e.message}`;
   }
@@ -423,6 +438,95 @@ function stopLive(msg = "pausado") {
 document.getElementById("btn-live").addEventListener("click", () => (live.on ? stopLive() : startLive()));
 document.addEventListener("visibilitychange", () => { if (!document.hidden && live.on) { live.prevCpu = null; liveTick(); } });
 
+// ---------- Alertas ----------
+const ALERT_NAMES = { "vm:banco": "Banco da VM", "vm:ram": "RAM", "vm:cpu": "CPU", "vm:conexoes": "Conexões", "vm:travas": "Travas", "vm:disco": "Disco", coleta: "Coleta" };
+async function loadAlerts() {
+  const a = await api("/api/alertas");
+  document.getElementById("alert-canal").textContent = a.canal ? `avisos no ${a.canal}` : "sem Google Chat";
+  document.getElementById("btn-alert-test").hidden = !a.canal;
+  document.getElementById("alert-list").innerHTML = a.ativos.length
+    ? `<div class="alert"><div>${a.ativos.map((x) => `<div><b>${esc(ALERT_NAMES[x.key] ?? (x.key.startsWith("site:") ? "Sistema" : x.key.startsWith("cf:") ? "Limite" : x.key))}:</b> ${esc(x.message)} <span class="muted">· desde ${fmtDateTime(x.since)}</span></div>`).join("")}</div></div>`
+    : `<div class="alert-ok">✓ Nenhum alerta ativo. ${a.canal ? "Se algo der errado, o aviso chega no Google Chat." : "Para receber avisos no Google Chat, cadastre o secret ALERTA_GCHAT_WEBHOOK."}</div>`;
+}
+document.getElementById("btn-alert-test").addEventListener("click", async (e) => {
+  const b = e.currentTarget; b.disabled = true;
+  try { await api("/api/alertas/teste", { method: "POST" }); b.textContent = "Enviado ✓"; }
+  catch (err) { alert(err.body?.error ?? err.message); }
+  finally { setTimeout(() => { b.disabled = false; b.textContent = "Enviar teste"; }, 2500); }
+});
+
+// ---------- Sistemas ----------
+const upPct = (v) => (v == null ? "—" : `${(v * 100).toLocaleString("pt-BR", { maximumFractionDigits: v === 1 ? 0 : 2 })}%`);
+async function loadSites() {
+  const { sites } = await api("/api/sites");
+  document.getElementById("sites-section").hidden = !sites.length;
+  if (!sites.length) return;
+  const down = sites.filter((x) => x.ok === 0);
+  document.getElementById("sites-resumo").innerHTML = down.length
+    ? `· <span class="bad-txt">${down.length} fora do ar</span>`
+    : `· ${sites.length} no ar`;
+  document.getElementById("sites").innerHTML = `<table>
+    <thead><tr><th>Sistema</th><th>Status</th><th class="num">Resposta</th><th class="num">Disponível 24 h</th><th class="num">Disponível 7 dias</th><th>Última queda</th><th>Endereço</th></tr></thead>
+    <tbody>${sites.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b></td>
+      <td>${x.ok == null ? `<span class="st">aguardando</span>` : x.ok ? `<span class="st up">No ar</span>` : `<span class="st down" title="${esc(x.erro)}">Fora do ar</span>`}</td>
+      <td class="num">${x.ms == null ? "—" : `${nf.format(x.ms)} ms`}</td>
+      <td class="num ${x.up24 != null && x.up24 < 0.99 ? "warn-txt" : ""}">${upPct(x.up24)}</td>
+      <td class="num ${x.up7 != null && x.up7 < 0.99 ? "warn-txt" : ""}">${upPct(x.up7)}</td>
+      <td>${x.ultimaQueda ? fmtDateTime(x.ultimaQueda) : "—"}</td>
+      <td><a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">${esc(x.url.replace(/^https:\/\//, "").replace(/\/$/, ""))}</a></td>
+    </tr>`).join("")}</tbody></table>`;
+}
+document.getElementById("btn-monitor").addEventListener("click", async (e) => {
+  const b = e.currentTarget; b.disabled = true; b.textContent = "Testando…";
+  try { await api("/api/monitor", { method: "POST" }); await Promise.all([loadSites(), loadAlerts()]); }
+  catch (err) { alert(err.body?.error ?? err.message); }
+  finally { b.disabled = false; b.textContent = "Testar agora"; }
+});
+
+// ---------- Raio-x ----------
+let raiox = null, raioxTab = null;
+const ago = (iso) => {
+  if (!iso) return "nunca";
+  const d = (Date.now() - Date.parse(iso)) / 86400_000;
+  return d < 1 ? "hoje" : `há ${Math.floor(d)} d`;
+};
+function renderRaiox() {
+  const bancos = raiox?.bancos ?? [];
+  document.getElementById("raiox-section").hidden = !raiox?.configurado;
+  if (!raiox?.configurado) return;
+  if (!bancos.length) {
+    document.getElementById("raiox").innerHTML = `<div class="empty" style="padding:24px">Sem dados ainda. Clique em <b>Atualizar agora</b> no topo.</div>`;
+    return;
+  }
+  raioxTab ??= bancos[0].banco;
+  document.getElementById("raiox-tabs").innerHTML = bancos.map((b) => `<button data-rx="${esc(b.banco)}" class="${b.banco === raioxTab ? "on" : ""}">${esc(b.banco)}</button>`).join("");
+  document.querySelectorAll("[data-rx]").forEach((x) => x.addEventListener("click", () => { raioxTab = x.dataset.rx; renderRaiox(); }));
+  const b = bancos.find((x) => x.banco === raioxTab) ?? bancos[0];
+  document.getElementById("raiox-data").textContent = `· foto de ${fmtDate(b.data)}${b.desde && b.desde !== b.data ? ` · crescimento desde ${fmtDate(b.desde)}` : ""}`;
+  document.getElementById("raiox").innerHTML = `<table>
+    <thead><tr><th>Tabela</th><th class="num">Tamanho</th><th class="num">Cresceu</th><th class="num">Linhas</th><th class="num">Linhas mortas</th><th>Último vacuum</th><th>Último analyze</th></tr></thead>
+    <tbody>${b.tabelas.map((t) => {
+      const mortasPct = t.linhas ? t.mortas / t.linhas : 0;
+      return `<tr>
+        <td><b>${esc(t.tabela)}</b> <span class="muted">${esc(t.esquema)}</span></td>
+        <td class="num">${fmtBytes(t.bytes)}</td>
+        <td class="num">${t.crescimento == null ? "—" : t.crescimento > 0 ? `+${fmtBytes(t.crescimento)}` : t.crescimento < 0 ? `−${fmtBytes(-t.crescimento)}` : "0"}</td>
+        <td class="num">${compact.format(t.linhas ?? 0)}</td>
+        <td class="num ${mortasPct > 0.2 && t.mortas > 1000 ? "warn-txt" : ""}">${compact.format(t.mortas ?? 0)}${t.linhas ? ` <span class="muted">(${Math.round(mortasPct * 100)}%)</span>` : ""}</td>
+        <td>${ago(t.ultVacuum)}</td>
+        <td>${ago(t.ultAnalyze)}</td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+}
+async function loadRaiox() { raiox = await api("/api/raiox"); renderRaiox(); }
+
+function loadExtras() {
+  loadAlerts().catch(() => {});
+  loadSites().catch(() => {});
+  loadRaiox().catch(() => {});
+}
+
 // ---------- Coleta manual ----------
 document.getElementById("btn-collect").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
@@ -433,6 +537,7 @@ document.getElementById("btn-collect").addEventListener("click", async (e) => {
     const first = document.getElementById("last-run").textContent.startsWith("Nenhuma");
     await api(`/api/collect?days=${first ? 31 : 2}`, { method: "POST" });
     await loadAll();
+    loadExtras();
   } catch (err) {
     alert(`Falha na coleta: ${err.message}`);
   } finally {
@@ -452,6 +557,7 @@ async function start() {
     const me = await api("/api/me").catch(() => null);
     document.getElementById("btn-logout").hidden = me?.login !== "senha";
     if (me?.live) startLive();
+    loadExtras();
   } catch (e) {
     if (e.status === 401 && e.body?.login === "senha") return showLogin();
     const hint = e.status === 401 && e.body?.login === "local"

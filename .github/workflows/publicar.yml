@@ -28,6 +28,15 @@ jobs:
       ATOM_VM_DB_USER: ${{ secrets.ATOM_VM_DB_USER }}
       ATOM_VM_DB_PASSWORD: ${{ secrets.ATOM_VM_DB_PASSWORD }}
       ATOM_VM_DB_NAME: ${{ vars.ATOM_VM_DB_NAME || 'postgres' }}
+      # Raio-x: bancos da VM para ver as maiores tabelas (ex.: alicerce,permutas,fornecimento)
+      ATOM_VM_BANCOS: ${{ vars.ATOM_VM_BANCOS }}
+      # Alertas e monitor de sistemas (opcionais)
+      ALERTA_GCHAT_WEBHOOK: ${{ secrets.ALERTA_GCHAT_WEBHOOK }}
+      ATOM_SITES: ${{ vars.ATOM_SITES }}
+      ALERTA_RAM: ${{ vars.ALERTA_RAM }}
+      ALERTA_DISCO: ${{ vars.ALERTA_DISCO }}
+      ALERTA_CPU: ${{ vars.ALERTA_CPU }}
+      ALERTA_CONEXOES: ${{ vars.ALERTA_CONEXOES }}
       # Supabase (opcional): conexão direta, usuário só leitura
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       SUPABASE_NOME: ${{ vars.SUPABASE_NOME || 'Supabase' }}
@@ -147,3 +156,11 @@ jobs:
           printf '%s' "$SUPABASE_DB_URL" | npx wrangler secret put SUPABASE_DB_URL
           printf '%s' "$SUPABASE_NOME" | npx wrangler secret put SUPABASE_NOME
           printf '%s' "$SUPABASE_PLANO" | npx wrangler secret put SUPABASE_PLANO
+
+      - name: Guardar configuração de alertas e monitor no Worker
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          [ -z "$ALERTA_GCHAT_WEBHOOK" ] && echo "::warning::Sem ALERTA_GCHAT_WEBHOOK: os alertas aparecem no painel, mas não chegam no Google Chat."
+          for v in ALERTA_GCHAT_WEBHOOK ATOM_SITES ALERTA_RAM ALERTA_DISCO ALERTA_CPU ALERTA_CONEXOES; do
+            if [ -n "${!v}" ]; then printf '%s' "${!v}" | npx wrangler secret put "$v" > /dev/null && echo "$v gravado"; fi
+          done

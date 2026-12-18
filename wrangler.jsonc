@@ -4,10 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   // pg (Postgres da VM e Supabase) precisa das APIs de Node
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": "./public", "binding": "ASSETS" },
-  // Coleta automática a cada hora
-  "triggers": { "crons": ["7 * * * *"] },
+  // Coleta de hora em hora (7 * * * *) e monitor dos sistemas/alertas a cada 5 min
+  "triggers": { "crons": ["7 * * * *", "*/5 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

@@ -25,6 +25,22 @@
   <main>
     <div id="alerts"></div>
 
+    <section id="alert-section">
+      <div class="section-head">
+        <h2>Alertas <span class="badge" id="alert-canal"></span></h2>
+        <button id="btn-alert-test" class="btn btn-ghost">Enviar teste</button>
+      </div>
+      <div id="alert-list"></div>
+    </section>
+
+    <section id="sites-section" hidden>
+      <div class="section-head">
+        <h2>Sistemas <span class="muted" id="sites-resumo"></span></h2>
+        <button id="btn-monitor" class="btn btn-ghost">Testar agora</button>
+      </div>
+      <div class="panel"><div id="sites"></div></div>
+    </section>
+
     <section>
       <div class="section-head">
         <h2>Tráfego dos sites <span class="muted" id="traffic-period"></span></h2>
@@ -45,6 +61,10 @@
         <button id="btn-live" class="btn btn-ghost">Pausar</button>
       </div>
       <div class="tiles" id="live-tiles"></div>
+      <div class="panel" style="margin-top:12px">
+        <div class="chart-title">Consultas lentas e travadas <span class="muted">(rodando há mais de 2 s)</span></div>
+        <div id="live-lentas"></div>
+      </div>
     </section>
 
     <section id="db-section" hidden>
@@ -53,6 +73,14 @@
       </div>
       <div class="tiles" id="vm-tiles" hidden></div>
       <div class="cards" id="databases" style="margin-top:12px"></div>
+    </section>
+
+    <section id="raiox-section" hidden>
+      <div class="section-head">
+        <h2>Raio-x dos bancos <span class="muted" id="raiox-data"></span></h2>
+        <div class="seg" role="tablist" id="raiox-tabs"></div>
+      </div>
+      <div class="panel"><div id="raiox"></div></div>
     </section>
 
     <section>
