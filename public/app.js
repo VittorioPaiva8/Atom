@@ -10,7 +10,7 @@ function fmtBytes(b) {
 }
 const fmt = (v, unit, short = false) =>
   unit === "bytes" ? fmtBytes(v)
-  : unit === "load" ? (v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })
+  : unit === "load" ? (v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
 function fmtDuration(sec) {
   if (sec == null) return "—";
