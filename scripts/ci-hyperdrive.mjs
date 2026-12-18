@@ -23,33 +23,44 @@ async function call(method, path = "", body) {
   return j.result;
 }
 
-const body = {
-  name: NAME,
-  origin: {
-    scheme: "postgres",
-    host: e.VM_DB_HOST,
-    database: e.ATOM_VM_DB_NAME || "postgres",
-    user: e.ATOM_VM_DB_USER,
-    password: e.ATOM_VM_DB_PASSWORD,
-    access_client_id: e.VM_ACCESS_CLIENT_ID,
-    access_client_secret: e.VM_ACCESS_CLIENT_SECRET,
-  },
-  caching: { disabled: true }, // números sempre atuais
-};
+// Um Hyperdrive para o banco principal (HD_VM) e um por banco do raio-x (ATOM_VM_BANCOS: "alicerce,permutas,...")
+const alvos = [{ nome: NAME, banco: e.ATOM_VM_DB_NAME || "postgres", binding: "HD_VM" }];
+for (const b of (e.ATOM_VM_BANCOS || "").split(",").map((x) => x.trim()).filter(Boolean)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(b)) throw new Error(`Nome de banco inválido em ATOM_VM_BANCOS: ${b}`);
+  alvos.push({ nome: `${NAME}-${b}`.toLowerCase(), banco: b, binding: `HDDB_${b.replace(/[^A-Za-z0-9]/g, "_")}` });
+}
 
-const found = (await call("GET")).find((c) => c.name === NAME);
-let id;
-if (found) {
-  id = found.id;
-  await call("PUT", `/${id}`, body);
-  console.log(`Hyperdrive ${NAME} atualizado (${id}).`);
-} else {
-  id = (await call("POST", "", body)).id;
-  console.log(`Hyperdrive ${NAME} criado (${id}).`);
+const existentes = await call("GET");
+const bindings = [];
+for (const a of alvos) {
+  const body = {
+    name: a.nome,
+    origin: {
+      scheme: "postgres",
+      host: e.VM_DB_HOST,
+      database: a.banco,
+      user: e.ATOM_VM_DB_USER,
+      password: e.ATOM_VM_DB_PASSWORD,
+      access_client_id: e.VM_ACCESS_CLIENT_ID,
+      access_client_secret: e.VM_ACCESS_CLIENT_SECRET,
+    },
+    caching: { disabled: true }, // números sempre atuais
+  };
+  const found = existentes.find((c) => c.name === a.nome);
+  let id;
+  if (found) {
+    id = found.id;
+    await call("PUT", `/${id}`, body);
+    console.log(`Hyperdrive ${a.nome} (banco ${a.banco}) atualizado.`);
+  } else {
+    id = (await call("POST", "", body)).id;
+    console.log(`Hyperdrive ${a.nome} (banco ${a.banco}) criado.`);
+  }
+  bindings.push(`{ "binding": "${a.binding}", "id": "${id}" }`);
 }
 
 const file = "wrangler.jsonc";
 let txt = readFileSync(file, "utf8").replace(/^  "hyperdrive": \[.*\],\n/m, "");
 if (!txt.includes('  "assets":')) throw new Error('Não achei "assets" no wrangler.jsonc');
-txt = txt.replace('  "assets":', `  "hyperdrive": [{ "binding": "HD_VM", "id": "${id}" }],\n  "assets":`);
+txt = txt.replace('  "assets":', `  "hyperdrive": [${bindings.join(", ")}],\n  "assets":`);
 writeFileSync(file, txt);

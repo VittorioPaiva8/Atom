@@ -1,6 +1,8 @@
 import type { Env } from "./types";
 import { collect } from "./cloudflare";
 import { collectPostgres } from "./postgres";
+import { discoverSites, saveSites } from "./sites";
+import { collectRaiox } from "./raiox";
 
 /** Executa a coleta e grava no D1. */
 export async function runCollection(env: Env, days: number) {
@@ -8,10 +10,16 @@ export async function runCollection(env: Env, days: number) {
   const run = await env.DB.prepare("INSERT INTO collect_runs (started_at) VALUES (?) RETURNING id")
     .bind(startedAt).first<{ id: number }>();
 
-  const [cf, pg] = await Promise.all([collect(env, days), collectPostgres(env)]);
+  const [cf, pg, raiox, sites] = await Promise.all([
+    collect(env, days),
+    collectPostgres(env),
+    collectRaiox(env),
+    discoverSites(env).then((s) => saveSites(env, s)).then(() => [] as { step: string; message: string }[])
+      .catch((e) => [{ step: "sistemas", message: e instanceof Error ? e.message : String(e) }]),
+  ]);
   const metrics = [...cf.metrics, ...pg.metrics];
   const inventory = [...cf.inventory, ...pg.inventory];
-  const errors = [...cf.errors, ...pg.errors];
+  const errors = [...cf.errors, ...pg.errors, ...raiox, ...sites];
   const now = new Date().toISOString();
 
   const stmts: D1PreparedStatement[] = [];
