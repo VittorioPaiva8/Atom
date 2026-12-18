@@ -207,3 +207,13 @@ tr:last-child td { border-bottom: 0; }
 a { color: var(--accent-text); }
 .card, .tile { transition: border-color .15s; }
 .card:hover, .tile:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+
+/* ---------- Detalhe de um sistema ---------- */
+.det-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.det-title h2 { font-size: 20px; }
+.det-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 12px; }
+@media (max-width: 640px) { .det-grid { grid-template-columns: 1fr; } }
+.det-grid .chart { height: 200px; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--accent-soft); }
+body.modo-detalhe main > :not(#detalhe) { display: none; }

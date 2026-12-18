@@ -11,6 +11,7 @@ export interface Env {
   SUPABASE_DB_URL?: string; // conexão direta com o Postgres do Supabase (segredo)
   SUPABASE_NOME?: string; // nome exibido para o projeto do Supabase
   SUPABASE_PLANO?: string; // "free" | "pro"
+  ATOM_MAPA?: string; // sistema=banco quando o nome não bate (ex.: "permuta=permutas")
   ATOM_SITES?: string; // URLs extras para monitorar, separadas por vírgula
   ALERTA_GCHAT_WEBHOOK?: string; // webhook do espaço do Google Chat (segredo)
   ALERTA_EMAIL_URL?: string; // URL do Apps Script que envia o e-mail (segredo)

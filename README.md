@@ -50,6 +50,7 @@ Em **Settings → Secrets and variables → Actions** cadastre:
 | `ATOM_VM_BANCOS` | Variable (opcional) | Bancos da VM para o raio-x, separados por vírgula (ex.: `alicerce,permutas`). Cria um Hyperdrive por banco |
 | `ALERTA_EMAIL_URL` / `ALERTA_EMAIL_CHAVE` | Secret (opcional) | Alertas por e-mail: URL do Apps Script (`scripts/apps-script-alertas.gs`) e a chave combinada com ele |
 | `ALERTA_GCHAT_WEBHOOK` | Secret (opcional) | Alertas também num espaço do Google Chat |
+| `ATOM_MAPA` | Variable (opcional) | Liga sistema ao banco quando o nome não bate (ex.: `permuta=permutas`) |
 | `ATOM_SITES` | Variable (opcional) | Endereços extras para monitorar (os Workers da conta já são descobertos sozinhos) |
 | `ALERTA_RAM` / `ALERTA_DISCO` / `ALERTA_CPU` / `ALERTA_CONEXOES` | Variable (opcional) | Limites em % (padrão 90 / 85 / 90 / 85) |
 

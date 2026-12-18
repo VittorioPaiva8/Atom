@@ -6,6 +6,7 @@ import { liveVm } from "./postgres";
 import { computeUsage } from "./usage";
 import { checkSites } from "./sites";
 import { raioxReport } from "./raiox";
+import { sistemaReport } from "./sistema";
 import { activeAlerts, alertChannels, evaluateAlerts, sendChat } from "./alerts";
 import { authMode, checkPassword, createSession, isAuthorized, SESSION_COOKIE, SESSION_HOURS } from "./auth";
 
@@ -258,6 +259,13 @@ app.get("/api/sites", async (c) => {
        FROM monitored_sites s ORDER BY s.name`,
   ).bind(d1, d7).all();
   return c.json({ sites: rows.results });
+});
+
+app.get("/api/sistema", async (c) => {
+  const nome = c.req.query("nome");
+  if (!nome) return c.json({ error: "informe ?nome=" }, 400);
+  const dias = Math.min(Math.max(Number(c.req.query("dias") ?? 30), 7), 90);
+  return c.json(await sistemaReport(c.env, nome, dias));
 });
 
 app.get("/api/raiox", async (c) => c.json(await raioxReport(c.env)));
