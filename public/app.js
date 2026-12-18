@@ -9,7 +9,14 @@ function fmtBytes(b) {
   return `${(b / 10 ** (i * 3)).toLocaleString("pt-BR", { maximumFractionDigits: i ? 1 : 0 })} ${u[i]}`;
 }
 const fmt = (v, unit, short = false) =>
-  unit === "bytes" ? fmtBytes(v) : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
+  unit === "bytes" ? fmtBytes(v)
+  : unit === "load" ? (v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
+function fmtDuration(sec) {
+  if (sec == null) return "—";
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
 const fmtDate = (d) => {
   const [y, m, day] = d.split("-");
   return `${day}/${m}`;
@@ -18,11 +25,59 @@ const fmtDateTime = (iso) =>
   new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+class ApiError extends Error {
+  constructor(status, body) {
+    super(`${status} ${typeof body === "string" ? body : JSON.stringify(body)}`);
+    this.status = status;
+    this.body = body;
+  }
+}
+
 async function api(path, opts) {
-  const res = await fetch(path, opts);
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  const res = await fetch(path, { credentials: "same-origin", ...opts });
+  if (!res.ok) {
+    const text = await res.text();
+    let body = text;
+    try { body = JSON.parse(text); } catch {}
+    throw new ApiError(res.status, body);
+  }
   return res.json();
 }
+
+// ---------- Login ----------
+function showLogin(msg = "") {
+  document.getElementById("login").hidden = false;
+  document.getElementById("login-erro").textContent = msg;
+  document.getElementById("login-senha").focus();
+}
+
+document.getElementById("login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const input = document.getElementById("login-senha");
+  const btn = ev.target.querySelector("button");
+  btn.disabled = true;
+  try {
+    await api("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ senha: input.value }),
+    });
+    input.value = "";
+    document.getElementById("login").hidden = true;
+    document.getElementById("alerts").innerHTML = "";
+    await start();
+  } catch (e) {
+    showLogin(e.body?.error ?? "Não foi possível entrar");
+    input.select();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btn-logout").addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" }).catch(() => {});
+  location.reload();
+});
 
 // ---------- Status ----------
 function status(pct, hasData) {
@@ -73,23 +128,42 @@ async function loadOverview() {
     .join("");
 
   // Cards de uso
-  document.getElementById("usage").innerHTML = o.usage
-    .map((u) => {
-      const s = status(u.pct, u.asOf != null);
-      const w = Math.min(u.pct, 1) * 100;
-      const color = s.cls === "none" ? "var(--track)" : `var(--${s.cls})`;
-      return `<div class="card">
-        <div class="row"><span class="label">${esc(u.label)}</span><span class="period">${PERIOD[u.period]}</span></div>
-        <div class="val"><b>${fmt(u.used, u.unit, true)}</b> de ${fmt(u.limit, u.unit, true)}</div>
-        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${u.limit}" aria-valuenow="${u.used}" aria-label="${esc(u.label)}">
-          <span style="width:${w}%;background:${color}"></span></div>
-        <div class="row">
-          <span class="status ${s.cls}"><span class="dot" aria-hidden="true">${s.icon}</span>${s.label}</span>
-          <span class="period">${(u.pct * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</span>
-        </div>
-      </div>`;
-    })
-    .join("");
+  document.getElementById("usage").innerHTML = o.usage.map(usageCard).join("");
+
+  // Bancos de dados (VM e Supabase)
+  const dbs = o.databases ?? [];
+  document.getElementById("db-section").hidden = !dbs.length;
+  const vm = o.vm;
+  const vmTiles = vm ? [
+    { k: "VM ligada há", v: vm.uptimeSec == null ? "—" : fmtDuration(vm.uptimeSec), n: vm.uptimeSec == null ? "falta a função atom_sistema() na VM" : "desde o último reinício da máquina" },
+    { k: "Postgres ligado há", v: fmtDuration(vm.pgUptimeSec), n: "desde o último reinício do banco" },
+    { k: "RAM agora", v: vm.memUsed == null ? "—" : fmtBytes(vm.memUsed), n: vm.memTotal ? `de ${fmtBytes(vm.memTotal)} (${Math.round((vm.memUsed / vm.memTotal) * 100)}%)` : "—" },
+    { k: "CPU agora", v: vm.load1 == null ? "—" : fmt(vm.load1, "load"), n: vm.cpus ? `carga de 1 min · ${vm.cpus} núcleos` : "—" },
+  ] : [];
+  const vt = document.getElementById("vm-tiles");
+  vt.hidden = !vmTiles.length;
+  vt.innerHTML = vmTiles.map((x) => `<div class="tile"><div class="k">${x.k}</div><div class="v">${x.v}</div><div class="n">${esc(x.n)}</div></div>`).join("");
+  document.getElementById("databases").innerHTML = dbs.map(usageCard).join("");
+  const sp = document.getElementById("supa-plan");
+  sp.hidden = !dbs.some((d) => d.service === "pg_supa");
+  sp.textContent = `Supabase ${o.supabasePlan === "pro" ? "Pro" : "Free"}`;
+}
+
+function usageCard(u) {
+  const hasLimit = u.limit != null && u.limit > 0;
+  const s = hasLimit ? status(u.pct, u.asOf != null) : { cls: "none", icon: "–", label: "Sem limite definido" };
+  const w = hasLimit ? Math.min(u.pct, 1) * 100 : 0;
+  const color = s.cls === "none" ? "var(--track)" : `var(--${s.cls})`;
+  return `<div class="card">
+    <div class="row"><span class="label">${esc(u.label)}</span><span class="period">${PERIOD[u.period]}</span></div>
+    <div class="val"><b>${fmt(u.used, u.unit, true)}</b>${hasLimit ? ` de ${fmt(u.limit, u.unit, true)}` : ""}</div>
+    <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${hasLimit ? u.limit : 0}" aria-valuenow="${u.used}" aria-label="${esc(u.label)}">
+      <span style="width:${w}%;background:${color}"></span></div>
+    <div class="row">
+      <span class="status ${s.cls}"><span class="dot" aria-hidden="true">${s.icon}</span>${s.label}</span>
+      <span class="period">${hasLimit ? (u.pct * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%" : ""}</span>
+    </div>
+  </div>`;
 }
 
 // ---------- Histórico ----------
@@ -107,6 +181,14 @@ const METRICS = [
   { service: "r2", metric: "classB", label: "R2 · operações Classe B", unit: "count" },
   { service: "kv", metric: "reads", label: "KV · leituras", unit: "count" },
   { service: "kv", metric: "writes", label: "KV · escritas", unit: "count" },
+  { service: "pg_vm", metric: "memUsedAvg", label: "VM · RAM média", unit: "bytes", server: true },
+  { service: "pg_vm", metric: "memUsedMax", label: "VM · RAM pico", unit: "bytes", server: true },
+  { service: "pg_vm", metric: "loadAvg", label: "VM · CPU carga média", unit: "load", server: true },
+  { service: "pg_vm", metric: "connectionsAvg", label: "Postgres VM · conexões (média)", unit: "count", server: true },
+  { service: "pg_vm", metric: "storageBytes", label: "Postgres VM · tamanho", unit: "bytes", server: true },
+  { service: "pg_vm", metric: "connections", label: "Postgres VM · conexões", unit: "count", server: true },
+  { service: "pg_supa", metric: "storageBytes", label: "Supabase · banco", unit: "bytes", server: true },
+  { service: "pg_supa", metric: "fileBytes", label: "Supabase · arquivos", unit: "bytes", server: true },
 ];
 let chartDays = 30;
 const sel = document.getElementById("metric");
@@ -129,7 +211,7 @@ function niceMax(v) {
 
 async function loadChart() {
   const m = METRICS[Number(sel.value)];
-  const h = await api(`/api/history?service=${m.service}&metric=${m.metric}&days=${chartDays}`);
+  const h = await api(`/api/history?service=${m.service}&metric=${m.metric}&days=${chartDays}${m.server ? "&resource=_servidor" : ""}`);
 
   // Preenche dias sem dado com 0 (exceto armazenamento, que fica com lacuna)
   const byDate = new Map(h.points.map((p) => [p.date, p.value]));
@@ -224,6 +306,8 @@ const RES = {
   d1: { label: "D1", cols: [["storageBytes", "Tamanho", "bytes"], ["rowsRead", "Linhas lidas (mês)", "count"], ["rowsWritten", "Linhas escritas (mês)", "count"]], info: () => "" },
   r2: { label: "R2", cols: [["storageBytes", "Tamanho", "bytes"], ["objects", "Objetos", "count"], ["classA", "Classe A (mês)", "count"], ["classB", "Classe B (mês)", "count"]], info: (i) => i?.location ?? "" },
   kv: { label: "KV", cols: [["storageBytes", "Tamanho", "bytes"], ["keys", "Chaves", "count"], ["reads", "Leituras (mês)", "count"], ["writes", "Escritas (mês)", "count"]], info: () => "" },
+  pg_vm: { label: "Postgres VM", cols: [["storageBytes", "Tamanho", "bytes"], ["connections", "Conexões", "count"]], info: (i) => (i?.versao ? `servidor · Postgres ${i.versao} · ${i.bancos} bancos` : "") },
+  pg_supa: { label: "Supabase", cols: [["storageBytes", "Tamanho", "bytes"], ["connections", "Conexões", "count"], ["fileBytes", "Arquivos", "bytes"]], info: (i) => (i?.versao ? `total · Postgres ${i.versao}` : "") },
   pages: { label: "Pages", cols: [], info: (i) => (i?.last_deploy ? `deploy ${fmtDateTime(i.last_deploy)} · ${i.last_status ?? "?"}${i.branch ? ` · ${i.branch}` : ""}` : "") },
 };
 let resources = [];
@@ -231,6 +315,7 @@ let resTab = "zones";
 
 function renderResources() {
   document.getElementById("res-tabs").innerHTML = Object.entries(RES)
+    .filter(([k]) => !k.startsWith("pg_") || resources.some((r) => r.service === k))
     .map(([k, v]) => {
       const n = resources.filter((r) => r.service === k).length;
       return `<button data-tab="${k}" class="${k === resTab ? "on" : ""}">${v.label} <span class="muted">${n}</span></button>`;
@@ -285,6 +370,17 @@ async function loadAll() {
 }
 let rt;
 window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(loadChart, 150); });
-loadAll().catch((e) => {
-  document.getElementById("alerts").innerHTML = `<div class="alert"><div><b>Erro ao carregar:</b> <code>${esc(e.message)}</code></div></div>`;
-});
+async function start() {
+  try {
+    await loadAll();
+    const me = await api("/api/me").catch(() => null);
+    document.getElementById("btn-logout").hidden = me?.login !== "senha";
+  } catch (e) {
+    if (e.status === 401 && e.body?.login === "senha") return showLogin();
+    const hint = e.status === 401 && e.body?.login === "local"
+      ? " — nenhum login configurado: cadastre o secret ATOM_SENHA no GitHub e publique de novo."
+      : "";
+    document.getElementById("alerts").innerHTML = `<div class="alert"><div><b>Erro ao carregar:</b> <code>${esc(e.message)}</code>${esc(hint)}</div></div>`;
+  }
+}
+start();

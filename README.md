@@ -9,7 +9,7 @@ Roda 100% na Cloudflare:
 - **Cron Trigger** — coleta de hora em hora (hoje e ontem)
 - **D1** — histórico diário das métricas
 - **Static Assets** — o painel (HTML/JS puro, sem build)
-- **Cloudflare Access** — login (só você entra)
+- **Login com senha** — próprio do Atom (secret `ATOM_SENHA`); o Cloudflare Access continua opcional
 
 ```
 Cloudflare GraphQL/REST API ──(cron 1h)──► Worker ──► D1 (histórico)
@@ -38,15 +38,21 @@ Em **Settings → Secrets and variables → Actions** cadastre:
 
 | Nome | Tipo | O que é |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | Secret | Token de **deploy**: modelo "Edit Cloudflare Workers" + **D1: Edit** |
+| `CLOUDFLARE_API_TOKEN` | Secret | Token de **deploy**: modelo "Edit Cloudflare Workers" + **D1: Edit** + **Hyperdrive: Edit** |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | ID da conta Cloudflare |
 | `CF_API_TOKEN` | Secret | Token **somente leitura** do passo 1 abaixo (usado pelo coletor) |
+| `ATOM_SENHA` | Secret | Senha para entrar no painel (use 12+ caracteres) |
 | `CF_PLAN` | Variable (opcional) | `free` (padrão) ou `paid` |
-| `ACCESS_TEAM` | Variable | Nome do time do Cloudflare Access (`<time>.cloudflareaccess.com`) |
-| `ACCESS_AUD` | Variable | AUD Tag da aplicação no Access |
+| `VM_ACCESS_CLIENT_ID` / `VM_ACCESS_CLIENT_SECRET` | Secret (opcional) | Service Token do Access do túnel do banco da VM (o mesmo do Alicerce) |
+| `ATOM_VM_DB_USER` / `ATOM_VM_DB_PASSWORD` | Secret (opcional) | Usuário só leitura do Atom no Postgres da VM (`GRANT pg_monitor`) |
+| `SUPABASE_DB_URL` | Secret (opcional) | Conexão do Supabase (Session pooler), de preferência com usuário só leitura |
+| `SUPABASE_NOME` / `SUPABASE_PLANO` | Variable (opcional) | Nome exibido (ex.: CAPFLOW) e `free` ou `pro` |
+| `ACCESS_TEAM` | Variable (opcional) | Só se for usar o Cloudflare Access em vez da senha |
+| `ACCESS_AUD` | Variable (opcional) | Só se for usar o Cloudflare Access em vez da senha |
 
-Sem os três secrets, o workflow não publica nada (só avisa). Sem `ACCESS_TEAM`/`ACCESS_AUD` ele publica,
-mas a API só responde depois de configurar o Access. Os placeholders do `wrangler.jsonc` continuam no
+Sem os três primeiros secrets, o workflow não publica nada (só avisa). Sem `ATOM_SENHA` (nem Access),
+ele publica, mas a API não entrega dados. A sessão dura 12 horas; trocar a senha derruba todas as sessões.
+Depois de 10 senhas erradas em 15 minutos, o IP fica bloqueado por 15 minutos. Os placeholders do `wrangler.jsonc` continuam no
 repositório de propósito: o workflow os preenche só na hora do deploy.
 
 ## Configuração manual (alternativa)

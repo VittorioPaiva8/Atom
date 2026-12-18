@@ -19,6 +19,19 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # Token somente leitura que o Atom usa para coletar o uso
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      # Senha do painel (login próprio do Atom)
+      ATOM_SENHA: ${{ secrets.ATOM_SENHA }}
+      # Postgres da VM (opcional): mesmo túnel e Service Token do Alicerce + usuário só leitura do Atom
+      VM_DB_HOST: ${{ vars.VM_DB_HOST || 'banco-alicerce.itax.com.br' }}
+      VM_ACCESS_CLIENT_ID: ${{ secrets.VM_ACCESS_CLIENT_ID }}
+      VM_ACCESS_CLIENT_SECRET: ${{ secrets.VM_ACCESS_CLIENT_SECRET }}
+      ATOM_VM_DB_USER: ${{ secrets.ATOM_VM_DB_USER }}
+      ATOM_VM_DB_PASSWORD: ${{ secrets.ATOM_VM_DB_PASSWORD }}
+      ATOM_VM_DB_NAME: ${{ vars.ATOM_VM_DB_NAME || 'postgres' }}
+      # Supabase (opcional): conexão direta, usuário só leitura
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      SUPABASE_NOME: ${{ vars.SUPABASE_NOME || 'Supabase' }}
+      SUPABASE_PLANO: ${{ vars.SUPABASE_PLANO || 'free' }}
       # Opcionais: podem ficar em Variables ou em Secrets
       CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CF_PLAN: ${{ vars.CF_PLAN || secrets.CF_PLAN || 'free' }}
@@ -39,14 +52,22 @@ jobs:
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
-          if [ -z "$ACCESS_TEAM" ] || [ -z "$ACCESS_AUD" ]; then
-            echo "::warning::ACCESS_TEAM/ACCESS_AUD vazios: o painel abre, mas a API não responde até configurar o Cloudflare Access."
+          if [ -z "$ATOM_SENHA" ] && { [ -z "$ACCESS_TEAM" ] || [ -z "$ACCESS_AUD" ]; }; then
+            echo "::warning::Nenhum login configurado: cadastre o secret ATOM_SENHA. Sem ele o painel não mostra dados."
+          fi
+          vm=0; for v in VM_ACCESS_CLIENT_ID VM_ACCESS_CLIENT_SECRET ATOM_VM_DB_USER ATOM_VM_DB_PASSWORD; do [ -n "${!v}" ] && vm=$((vm+1)); done
+          if [ $vm -eq 4 ]; then echo "vm=true" >> "$GITHUB_OUTPUT"; echo "Postgres da VM: ligado"
+          elif [ $vm -gt 0 ]; then echo "::warning::Postgres da VM: faltam secrets (precisa de VM_ACCESS_CLIENT_ID, VM_ACCESS_CLIENT_SECRET, ATOM_VM_DB_USER e ATOM_VM_DB_PASSWORD)."
+          else echo "Postgres da VM: desligado (sem secrets)"; fi
+          if [ -n "$SUPABASE_DB_URL" ]; then echo "Supabase: ligado"; else echo "Supabase: desligado (sem SUPABASE_DB_URL)"; fi
+          if [ -n "$ATOM_SENHA" ] && [ ${#ATOM_SENHA} -lt 12 ]; then
+            echo "::warning::ATOM_SENHA tem menos de 12 caracteres. Use uma senha mais longa."
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.check.outputs.ok == 'true'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.check.outputs.ok == 'true'
         with:
           node-version: 22
@@ -60,16 +81,37 @@ jobs:
         if: steps.check.outputs.ok == 'true'
         run: npm run typecheck
 
+      - name: Diagnóstico dos tokens (não mostra valores)
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          api() { curl -s -H "Authorization: Bearer $1" "https://api.cloudflare.com/client/v4$2"; }
+          resumo() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);const r=j.result;let extra="";if(Array.isArray(r))extra=" | contas: "+r.map(a=>a.name+(a.id===process.env.CLOUDFLARE_ACCOUNT_ID?" (= ACCOUNT_ID)":"")).join(", ");else if(r&&r.status)extra=" | status: "+r.status;console.log((j.success?"OK":"FALHOU")+extra+(j.errors&&j.errors.length?" | erros: "+j.errors.map(e=>e.code+" "+e.message).join("; "):""))}catch(e){console.log("resposta inválida")}})'; }
+          for nome in CLOUDFLARE_API_TOKEN CF_API_TOKEN; do
+            v="${!nome}"
+            limpo=$(printf '%s' "$v" | tr -d '[:space:]')
+            echo "== $nome: ${#v} caracteres$([ "$v" != "$limpo" ] && echo ' (TEM ESPAÇO/QUEBRA DE LINHA!)')"
+            echo -n "   token de usuário  (/user/tokens/verify): "; api "$limpo" /user/tokens/verify | resumo
+            echo -n "   token de conta    (/accounts/ID/tokens/verify): "; api "$limpo" "/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | resumo
+            echo -n "   contas visíveis   (/accounts): "; api "$limpo" /accounts | resumo
+          done
+          a="$CLOUDFLARE_ACCOUNT_ID"
+          echo "== CLOUDFLARE_ACCOUNT_ID: ${#a} caracteres, formato $(printf '%s' "$a" | grep -Eq '^[0-9a-f]{32}$' && echo 'OK (32 hex)' || echo 'ERRADO (esperado 32 caracteres 0-9 a-f)')"
+
       - name: Criar banco D1 (se ainda não existir)
         if: steps.check.outputs.ok == 'true'
         id: d1
         run: |
-          set -euo pipefail
-          id=$(npx wrangler d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})')
+          set -uo pipefail
+          achar_id() {
+            out=$(npx wrangler d1 list --json 2>&1) || { echo "$out"; echo "::error::wrangler d1 list falhou (veja acima; geralmente é permissão do CLOUDFLARE_API_TOKEN)"; exit 1; }
+            # O wrangler pode imprimir avisos antes do JSON: pega só a partir do primeiro "["
+            printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("[");if(i<0){console.error(s);process.exit(2)}const j=JSON.parse(s.slice(i));const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})' || { echo "::error::Resposta inesperada do wrangler d1 list"; exit 1; }
+          }
+          id=$(achar_id) || { echo "$id"; exit 1; }
           if [ -z "$id" ]; then
             echo "Criando banco D1 atom..."
-            npx wrangler d1 create atom
-            id=$(npx wrangler d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})')
+            npx wrangler d1 create atom || { echo "::error::Não consegui criar o banco D1 (permissão D1: Edit?)"; exit 1; }
+            id=$(achar_id) || { echo "$id"; exit 1; }
           fi
           [ -n "$id" ] || { echo "::error::Não consegui obter o ID do banco D1 atom"; exit 1; }
           echo "Banco D1 atom: $id"
@@ -78,6 +120,10 @@ jobs:
       - name: Preencher configuração
         if: steps.check.outputs.ok == 'true'
         run: node scripts/ci-config.mjs "${{ steps.d1.outputs.id }}"
+
+      - name: Hyperdrive até o Postgres da VM
+        if: steps.check.outputs.ok == 'true' && steps.check.outputs.vm == 'true'
+        run: node scripts/ci-hyperdrive.mjs
 
       - name: Criar/atualizar tabelas
         if: steps.check.outputs.ok == 'true'
@@ -90,3 +136,14 @@ jobs:
       - name: Guardar token de leitura no Worker
         if: steps.check.outputs.ok == 'true'
         run: printf '%s' "$CF_API_TOKEN" | npx wrangler secret put CF_API_TOKEN
+
+      - name: Guardar senha do painel no Worker
+        if: steps.check.outputs.ok == 'true' && env.ATOM_SENHA != ''
+        run: printf '%s' "$ATOM_SENHA" | npx wrangler secret put ADMIN_PASSWORD
+
+      - name: Guardar conexão do Supabase no Worker
+        if: steps.check.outputs.ok == 'true' && env.SUPABASE_DB_URL != ''
+        run: |
+          printf '%s' "$SUPABASE_DB_URL" | npx wrangler secret put SUPABASE_DB_URL
+          printf '%s' "$SUPABASE_NOME" | npx wrangler secret put SUPABASE_NOME
+          printf '%s' "$SUPABASE_PLANO" | npx wrangler secret put SUPABASE_PLANO
