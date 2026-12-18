@@ -10,6 +10,8 @@ function fmtBytes(b) {
 }
 const fmt = (v, unit, short = false) =>
   unit === "bytes" ? fmtBytes(v)
+  : unit === "ms" ? `${nf.format(Math.round(v ?? 0))} ms`
+  : unit === "pct" ? `${(v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`
   : unit === "load" ? (v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
 function fmtDuration(sec) {
@@ -337,17 +339,21 @@ function renderResources() {
     document.getElementById("resources").innerHTML = `<div class="empty" style="padding:24px">Nenhum recurso encontrado.</div>`;
     return;
   }
+  setTimeout(ligarCliquesRecursos);
   const sortKey = def.cols[0]?.[0];
   if (sortKey) rows.sort((a, b) => (b.stats[sortKey] ?? 0) - (a.stats[sortKey] ?? 0));
   document.getElementById("resources").innerHTML = `<table>
     <thead><tr><th>Nome</th><th>Detalhes</th>${def.cols.map((c) => `<th class="num">${c[1]}</th>`).join("")}</tr></thead>
-    <tbody>${rows.map((r) => `<tr>
-      <td><b>${esc(r.name)}</b></td>
+    <tbody>${rows.map((r) => `<tr${resTab === "workers" ? ` class="click" data-sistema="${esc(r.name)}"` : ""}>
+      <td><b>${esc(r.name)}</b>${resTab === "workers" ? ` <span class="muted">›</span>` : ""}</td>
       <td>${def.info(r.info) ? `<span class="chip">${esc(def.info(r.info))}</span>` : ""}</td>
       ${def.cols.map((c) => `<td class="num">${r.stats[c[0]] == null ? "—" : fmt(r.stats[c[0]], c[2])}</td>`).join("")}
     </tr>`).join("")}</tbody></table>`;
 }
 
+function ligarCliquesRecursos() {
+  document.querySelectorAll("#resources [data-sistema]").forEach((tr) => tr.addEventListener("click", () => abrirSistema(tr.dataset.sistema)));
+}
 async function loadResources() {
   resources = (await api("/api/resources")).resources;
   renderResources();
@@ -467,8 +473,8 @@ async function loadSites() {
     : `· ${sites.length} no ar`;
   document.getElementById("sites").innerHTML = `<table>
     <thead><tr><th>Sistema</th><th>Status</th><th class="num">Resposta</th><th class="num">Disponível 24 h</th><th class="num">Disponível 7 dias</th><th>Última queda</th><th>Endereço</th></tr></thead>
-    <tbody>${sites.map((x) => `<tr>
-      <td><b>${esc(x.name)}</b></td>
+    <tbody>${sites.map((x) => `<tr class="click" data-sistema="${esc(x.name)}" title="Ver o uso de ${esc(x.name)}">
+      <td><b>${esc(x.name)}</b> <span class="muted">›</span></td>
       <td>${x.ok == null ? `<span class="st">aguardando</span>` : x.ok ? `<span class="st up">No ar</span>` : `<span class="st down" title="${esc(x.erro)}">Fora do ar</span>`}</td>
       <td class="num">${x.ms == null ? "—" : `${nf.format(x.ms)} ms`}</td>
       <td class="num ${x.up24 != null && x.up24 < 0.99 ? "warn-txt" : ""}">${upPct(x.up24)}</td>
@@ -476,6 +482,8 @@ async function loadSites() {
       <td>${x.ultimaQueda ? fmtDateTime(x.ultimaQueda) : "—"}</td>
       <td><a href="${esc(x.url)}" target="_blank" rel="noopener" class="muted">${esc(x.url.replace(/^https:\/\//, "").replace(/\/$/, ""))}</a></td>
     </tr>`).join("")}</tbody></table>`;
+  document.querySelectorAll("#sites [data-sistema]").forEach((tr) =>
+    tr.addEventListener("click", (ev) => { if (ev.target.closest("a")) return; abrirSistema(tr.dataset.sistema); }));
 }
 document.getElementById("btn-monitor").addEventListener("click", async (e) => {
   const b = e.currentTarget; b.disabled = true; b.textContent = "Testando…";
@@ -527,6 +535,101 @@ function loadExtras() {
   loadRaiox().catch(() => {});
 }
 
+// ---------- Detalhe de um sistema ----------
+let detDias = 30;
+function abrirSistema(nome) { location.hash = `sistema=${encodeURIComponent(nome)}`; }
+function fecharSistema() { history.pushState("", document.title, location.pathname); rotear(); }
+document.getElementById("det-voltar").addEventListener("click", fecharSistema);
+document.querySelectorAll("[data-ddias]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-ddias]").forEach((x) => x.classList.toggle("on", x === b));
+  detDias = Number(b.dataset.ddias);
+  rotear();
+}));
+
+function serieDias(points, dias, zero) {
+  const by = new Map(points.map((p) => [p.date, p.value]));
+  const out = [];
+  for (let i = dias - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10);
+    const v = by.get(d);
+    out.push({ date: d, value: v ?? (zero ? 0 : null) });
+  }
+  return out;
+}
+
+async function rotear() {
+  const m = location.hash.match(/^#sistema=(.+)$/);
+  document.body.classList.toggle("modo-detalhe", !!m);
+  document.getElementById("detalhe").hidden = !m;
+  if (!m) return;
+  const nome = decodeURIComponent(m[1]);
+  window.scrollTo(0, 0);
+  document.getElementById("det-nome").textContent = nome;
+  document.getElementById("det-sub").textContent = "carregando…";
+  document.title = `${nome} · Atom`;
+  const box = document.getElementById("det-conteudo");
+  try {
+    const r = await api(`/api/sistema?nome=${encodeURIComponent(nome)}&dias=${detDias}`);
+    renderSistema(r);
+  } catch (e) {
+    box.innerHTML = `<div class="alert"><div><b>Erro ao carregar:</b> <code>${esc(e.message)}</code></div></div>`;
+  }
+}
+window.addEventListener("hashchange", rotear);
+
+function renderSistema(r) {
+  const w = r.worker, s = r.site, b = r.banco;
+  const req = w.mes.requests ?? 0, err = w.mes.errors ?? 0;
+  document.getElementById("det-sub").textContent = [
+    s?.urls?.[0]?.replace(/^https:\/\//, "").replace(/\/$/, ""),
+    b ? `banco ${b.nome}` : null,
+  ].filter(Boolean).join(" · ");
+
+  const tiles = [];
+  if (s) {
+    tiles.push({ k: "Status agora", v: s.ok == null ? "—" : s.ok ? `<span class="st up">No ar</span>` : `<span class="st down">Fora do ar</span>`, n: s.ms != null ? `respondeu em ${nf.format(s.ms)} ms` : "" , html: true });
+    tiles.push({ k: "Disponível", v: upPct(s.up24), n: `24 h · ${upPct(s.up7)} em 7 dias` });
+  }
+  if (w.existe) {
+    tiles.push({ k: "Requisições no mês", v: compact.format(req), n: `${nf.format(req)} no total` });
+    tiles.push({ k: "Erros no mês", v: compact.format(err), n: req ? `${((err / req) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% das requisições` : "—" });
+  }
+  if (b) {
+    tiles.push({ k: "Tamanho do banco", v: b.tamanhoAtual == null ? "—" : fmtBytes(b.tamanhoAtual),
+      n: b.crescimento == null ? `banco ${b.nome}` : `${b.crescimento >= 0 ? "+" : "−"}${fmtBytes(Math.abs(b.crescimento))} em ${r.dias} dias` });
+    const conn = b.conexoes.at(-1)?.value;
+    tiles.push({ k: "Conexões no banco", v: conn == null ? "—" : nf.format(conn), n: "na última coleta" });
+  }
+
+  const graficos = [];
+  if (w.existe) {
+    const pick = (m) => w.serie.filter((x) => x.metric === m).map((x) => ({ date: x.date, value: x.v }));
+    graficos.push({ id: "g-req", t: "Requisições por dia", pts: serieDias(pick("requests"), r.dias, true), u: "count" });
+    graficos.push({ id: "g-err", t: "Erros por dia", pts: serieDias(pick("errors"), r.dias, true), u: "count" });
+  }
+  if (r.resposta.length) {
+    graficos.push({ id: "g-ms", t: "Tempo de resposta (média do dia)", pts: serieDias(r.resposta.map((x) => ({ date: x.date, value: x.ms })), r.dias, false), u: "ms" });
+    graficos.push({ id: "g-up", t: "Disponibilidade por dia", pts: serieDias(r.resposta.map((x) => ({ date: x.date, value: x.up * 100 })), r.dias, false), u: "pct" });
+  }
+  if (b) {
+    graficos.push({ id: "g-db", t: `Tamanho do banco ${b.nome}`, pts: serieDias(b.tamanho, r.dias, false), u: "bytes" });
+    graficos.push({ id: "g-cn", t: `Conexões no banco ${b.nome}`, pts: serieDias(b.conexoes, r.dias, false), u: "count" });
+  }
+
+  const vazio = !tiles.length && !graficos.length;
+  document.getElementById("det-conteudo").innerHTML = vazio
+    ? `<div class="alert-ok">Ainda não há dados de uso para este sistema. Clique em <b>Atualizar agora</b> na tela principal.</div>`
+    : `<div class="tiles">${tiles.map((x) => `<div class="tile"><div class="k">${x.k}</div><div class="v">${x.html ? x.v : esc(x.v)}</div><div class="n">${esc(x.n)}</div></div>`).join("")}</div>
+      <div class="det-grid">${graficos.map((g) => `<div class="panel"><div class="chart-title">${esc(g.t)}</div><div class="chart" id="${g.id}"></div></div>`).join("")}</div>
+      ${b && b.tabelas.length ? `<div class="panel" style="margin-top:12px"><div class="chart-title">Maiores tabelas de ${esc(b.nome)}</div><table>
+        <thead><tr><th>Tabela</th><th class="num">Tamanho</th><th class="num">Linhas</th><th class="num">Linhas mortas</th><th>Último vacuum</th></tr></thead>
+        <tbody>${b.tabelas.map((t) => `<tr><td><b>${esc(t.tabela)}</b> <span class="muted">${esc(t.esquema)}</span></td><td class="num">${fmtBytes(t.bytes)}</td><td class="num">${compact.format(t.linhas ?? 0)}</td><td class="num">${compact.format(t.mortas ?? 0)}</td><td>${ago(t.ultVacuum)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${r.quedas.length ? `<div class="panel" style="margin-top:12px"><div class="chart-title">Últimas quedas</div><table>
+        <thead><tr><th>Quando</th><th>Resposta</th></tr></thead>
+        <tbody>${r.quedas.map((q) => `<tr><td>${fmtDateTime(q.at)}</td><td>${esc(q.status ? `HTTP ${q.status}` : q.erro ?? "sem resposta")}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+  for (const g of graficos) drawLine(document.getElementById(g.id), g.pts, g.u);
+}
+
 // ---------- Coleta manual ----------
 document.getElementById("btn-collect").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
@@ -558,6 +661,7 @@ async function start() {
     document.getElementById("btn-logout").hidden = me?.login !== "senha";
     if (me?.live) startLive();
     loadExtras();
+    rotear();
   } catch (e) {
     if (e.status === 401 && e.body?.login === "senha") return showLogin();
     const hint = e.status === 401 && e.body?.login === "local"

@@ -27,6 +27,22 @@
   </header>
 
   <main>
+    <section id="detalhe" hidden>
+      <div class="section-head">
+        <div class="det-title">
+          <button id="det-voltar" class="btn btn-ghost">← Voltar</button>
+          <h2 id="det-nome"></h2>
+          <span class="muted" id="det-sub"></span>
+        </div>
+        <div class="seg" role="group" aria-label="Período" id="det-dias">
+          <button data-ddias="7">7d</button>
+          <button data-ddias="30" class="on">30d</button>
+          <button data-ddias="90">90d</button>
+        </div>
+      </div>
+      <div id="det-conteudo"></div>
+    </section>
+
     <div id="alerts"></div>
 
     <section id="alert-section">
