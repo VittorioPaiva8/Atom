@@ -28,7 +28,28 @@ Cloudflare GraphQL/REST API ──(cron 1h)──► Worker ──► D1 (histó
 
 Os limites ficam em `src/limits.ts`. Confira os valores do seu plano e ajuste se precisar.
 
-## Configuração (uma vez)
+## Publicação automática (GitHub Actions)
+
+O workflow **Publicar Atom** (`.github/workflows/publicar.yml`) faz tudo sozinho a cada push na `main`
+ou pelo botão **Run workflow** na aba Actions: cria o banco D1 `atom` se não existir, preenche o
+`wrangler.jsonc`, aplica as migrations, publica o Worker e guarda o token de leitura.
+
+Em **Settings → Secrets and variables → Actions** cadastre:
+
+| Nome | Tipo | O que é |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | Secret | Token de **deploy**: modelo "Edit Cloudflare Workers" + **D1: Edit** |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | ID da conta Cloudflare |
+| `CF_API_TOKEN` | Secret | Token **somente leitura** do passo 1 abaixo (usado pelo coletor) |
+| `CF_PLAN` | Variable (opcional) | `free` (padrão) ou `paid` |
+| `ACCESS_TEAM` | Variable | Nome do time do Cloudflare Access (`<time>.cloudflareaccess.com`) |
+| `ACCESS_AUD` | Variable | AUD Tag da aplicação no Access |
+
+Sem os três secrets, o workflow não publica nada (só avisa). Sem `ACCESS_TEAM`/`ACCESS_AUD` ele publica,
+mas a API só responde depois de configurar o Access. Os placeholders do `wrangler.jsonc` continuam no
+repositório de propósito: o workflow os preenche só na hora do deploy.
+
+## Configuração manual (alternativa)
 
 ### 1. Token da API da Cloudflare
 
