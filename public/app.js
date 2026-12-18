@@ -9,7 +9,14 @@ function fmtBytes(b) {
   return `${(b / 10 ** (i * 3)).toLocaleString("pt-BR", { maximumFractionDigits: i ? 1 : 0 })} ${u[i]}`;
 }
 const fmt = (v, unit, short = false) =>
-  unit === "bytes" ? fmtBytes(v) : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
+  unit === "bytes" ? fmtBytes(v)
+  : unit === "load" ? (v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })
+  : short ? compact.format(v ?? 0) : nf.format(Math.round(v ?? 0));
+function fmtDuration(sec) {
+  if (sec == null) return "—";
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
 const fmtDate = (d) => {
   const [y, m, day] = d.split("-");
   return `${day}/${m}`;
@@ -126,6 +133,16 @@ async function loadOverview() {
   // Bancos de dados (VM e Supabase)
   const dbs = o.databases ?? [];
   document.getElementById("db-section").hidden = !dbs.length;
+  const vm = o.vm;
+  const vmTiles = vm ? [
+    { k: "VM ligada há", v: vm.uptimeSec == null ? "—" : fmtDuration(vm.uptimeSec), n: vm.uptimeSec == null ? "falta a função atom_sistema() na VM" : "desde o último reinício da máquina" },
+    { k: "Postgres ligado há", v: fmtDuration(vm.pgUptimeSec), n: "desde o último reinício do banco" },
+    { k: "RAM agora", v: vm.memUsed == null ? "—" : fmtBytes(vm.memUsed), n: vm.memTotal ? `de ${fmtBytes(vm.memTotal)} (${Math.round((vm.memUsed / vm.memTotal) * 100)}%)` : "—" },
+    { k: "CPU agora", v: vm.load1 == null ? "—" : fmt(vm.load1, "load"), n: vm.cpus ? `carga de 1 min · ${vm.cpus} núcleos` : "—" },
+  ] : [];
+  const vt = document.getElementById("vm-tiles");
+  vt.hidden = !vmTiles.length;
+  vt.innerHTML = vmTiles.map((x) => `<div class="tile"><div class="k">${x.k}</div><div class="v">${x.v}</div><div class="n">${esc(x.n)}</div></div>`).join("");
   document.getElementById("databases").innerHTML = dbs.map(usageCard).join("");
   const sp = document.getElementById("supa-plan");
   sp.hidden = !dbs.some((d) => d.service === "pg_supa");
@@ -164,6 +181,10 @@ const METRICS = [
   { service: "r2", metric: "classB", label: "R2 · operações Classe B", unit: "count" },
   { service: "kv", metric: "reads", label: "KV · leituras", unit: "count" },
   { service: "kv", metric: "writes", label: "KV · escritas", unit: "count" },
+  { service: "pg_vm", metric: "memUsedAvg", label: "VM · RAM média", unit: "bytes", server: true },
+  { service: "pg_vm", metric: "memUsedMax", label: "VM · RAM pico", unit: "bytes", server: true },
+  { service: "pg_vm", metric: "loadAvg", label: "VM · CPU carga média", unit: "load", server: true },
+  { service: "pg_vm", metric: "connectionsAvg", label: "Postgres VM · conexões (média)", unit: "count", server: true },
   { service: "pg_vm", metric: "storageBytes", label: "Postgres VM · tamanho", unit: "bytes", server: true },
   { service: "pg_vm", metric: "connections", label: "Postgres VM · conexões", unit: "count", server: true },
   { service: "pg_supa", metric: "storageBytes", label: "Supabase · banco", unit: "bytes", server: true },

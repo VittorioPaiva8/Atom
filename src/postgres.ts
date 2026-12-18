@@ -14,9 +14,18 @@ import type { CollectError, InventoryRow, MetricRow } from "./cloudflare";
 
 export const SERVER = "_servidor";
 
+export type ServerSample = {
+  service: string;
+  mem_used: number | null;
+  mem_total: number | null;
+  load1: number | null;
+  connections: number;
+};
+
 async function snapshot(connectionString: string, service: "pg_vm" | "pg_supa", label: string) {
   const metrics: MetricRow[] = [];
   const inventory: InventoryRow[] = [];
+  let sample: ServerSample | null = null;
   const date = new Date().toISOString().slice(0, 10);
   const add = (resource: string, metric: string, value: number) =>
     metrics.push({ date, service, resource, metric, value: Number(value) || 0 });
@@ -53,6 +62,30 @@ async function snapshot(connectionString: string, service: "pg_vm" | "pg_supa", 
     add(SERVER, "storageBytes", totalSize);
     add(SERVER, "connections", Number(s.total));
     add(SERVER, "maxConnections", Number(s.max));
+    const pgUptime = Math.max(0, (Date.now() - new Date(s.started).getTime()) / 1000);
+    add(SERVER, "pgUptimeSec", pgUptime);
+
+    // RAM, CPU e tempo ligado da máquina: função public.atom_sistema() criada pelo admin na VM (opcional)
+    let sistema: any = null;
+    if (service === "pg_vm") {
+      try {
+        sistema = (await client.query(`SELECT * FROM public.atom_sistema()`)).rows[0] ?? null;
+      } catch {
+        sistema = null; // função ainda não criada: segue só com os dados do Postgres
+      }
+    }
+    if (sistema) {
+      const total = Number(sistema.mem_total);
+      const used = total - Number(sistema.mem_disponivel);
+      add(SERVER, "memTotal", total);
+      add(SERVER, "memUsed", used);
+      add(SERVER, "load1", Number(sistema.carga_1min));
+      add(SERVER, "cpus", Number(sistema.cpus));
+      add(SERVER, "uptimeSec", Number(sistema.ligado_seg));
+      sample = { service, mem_used: used, mem_total: total, load1: Number(sistema.carga_1min), connections: Number(s.total) };
+    } else {
+      sample = { service, mem_used: null, mem_total: null, load1: null, connections: Number(s.total) };
+    }
 
     let fileBytes: number | null = null;
     if (service === "pg_supa") {
@@ -69,20 +102,21 @@ async function snapshot(connectionString: string, service: "pg_vm" | "pg_supa", 
 
     inventory.push({
       service, resource_id: SERVER, name: label,
-      info: { servidor: label, versao: s.version, ligado_desde: s.started, bancos: dbs.rows.length },
+      info: { servidor: label, versao: s.version, ligado_desde: s.started, bancos: dbs.rows.length, sistema: !!sistema },
     });
   } finally {
     await client.end().catch(() => {});
   }
-  return { metrics, inventory };
+  return { metrics, inventory, sample };
 }
 
 export async function collectPostgres(env: Env) {
   const metrics: MetricRow[] = [];
   const inventory: InventoryRow[] = [];
   const errors: CollectError[] = [];
+  const samples: ServerSample[] = [];
 
-  const jobs: [string, () => Promise<{ metrics: MetricRow[]; inventory: InventoryRow[] }>][] = [];
+  const jobs: [string, () => ReturnType<typeof snapshot>][] = [];
   if (env.HD_VM) jobs.push(["postgres-vm", () => snapshot(env.HD_VM!.connectionString, "pg_vm", "Servidor interno (VM)")]);
   if (env.SUPABASE_DB_URL) {
     jobs.push(["supabase", () => snapshot(env.SUPABASE_DB_URL!, "pg_supa", env.SUPABASE_NOME || "Supabase")]);
@@ -93,9 +127,10 @@ export async function collectPostgres(env: Env) {
       const r = await fn();
       metrics.push(...r.metrics);
       inventory.push(...r.inventory);
+      if (r.sample) samples.push(r.sample);
     } catch (e) {
       errors.push({ step, message: e instanceof Error ? e.message : String(e) });
     }
   }
-  return { metrics, inventory, errors };
+  return { metrics, inventory, errors, samples };
 }

@@ -87,12 +87,17 @@ app.get("/api/overview", async (c) => {
   const MB = 1e6;
   const supaPaid = (c.env.SUPABASE_PLANO ?? "free") === "pro";
   const dbCards: any[] = [];
-  const card = (service: string, metric: string, label: string, unit: "count" | "bytes", limit: number | null) => {
+  const card = (service: string, metric: string, label: string, unit: "count" | "bytes" | "load", limit: number | null) => {
     const r = pg(service, metric);
     if (!r) return;
-    dbCards.push({ service, metric, label, unit, period: "current", limit, used: r.v, asOf: r.d, pct: limit ? r.v / limit : 0 });
+    dbCards.push({ service, metric, label, unit, period: /(Avg|Max)$/.test(metric) ? "day" : "current", limit, used: r.v, asOf: r.d, pct: limit ? r.v / limit : 0 });
   };
   const vmMax = pg("pg_vm", "maxConnections")?.v ?? null;
+  const vmMem = pg("pg_vm", "memTotal")?.v ?? null;
+  const vmCpus = pg("pg_vm", "cpus")?.v ?? null;
+  card("pg_vm", "memUsedAvg", "VM · RAM média", "bytes", vmMem);
+  card("pg_vm", "memUsedMax", "VM · RAM pico", "bytes", vmMem);
+  card("pg_vm", "loadAvg", "VM · CPU carga média", "load", vmCpus);
   card("pg_vm", "storageBytes", "Postgres VM · tamanho total", "bytes", null);
   card("pg_vm", "connections", "Postgres VM · conexões", "count", vmMax);
   card("pg_supa", "storageBytes", "Supabase · banco", "bytes", supaPaid ? 8000 * MB : 500 * MB);
@@ -113,6 +118,17 @@ app.get("/api/overview", async (c) => {
     monthStart: monthStart(),
     usage,
     databases: dbCards,
+    vm: pg("pg_vm", "pgUptimeSec")
+      ? {
+          uptimeSec: pg("pg_vm", "uptimeSec")?.v ?? null,
+          pgUptimeSec: pg("pg_vm", "pgUptimeSec")?.v ?? null,
+          memTotal: vmMem,
+          memUsed: pg("pg_vm", "memUsed")?.v ?? null,
+          cpus: vmCpus,
+          load1: pg("pg_vm", "load1")?.v ?? null,
+          asOf: pg("pg_vm", "pgUptimeSec")?.d ?? null,
+        }
+      : null,
     supabasePlan: supaPaid ? "pro" : "free",
     traffic: Object.fromEntries(traffic.results.map((r) => [r.metric, r.v])),
     lastRun: lastRun ? { ...lastRun, errors: JSON.parse(lastRun.errors ?? "[]") } : null,
@@ -144,13 +160,13 @@ app.get("/api/resources", async (c) => {
   const inv = await db.prepare("SELECT * FROM inventory ORDER BY service, name").all<any>();
   const month = await db.prepare(
     `SELECT service, resource, metric, SUM(value) AS v FROM daily_metrics
-     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes')
+     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax')
      GROUP BY service, resource, metric`,
   ).bind(monthStart()).all<any>();
   const latest = await db.prepare(
     `SELECT m.service, m.resource, m.metric, m.value AS v FROM daily_metrics m
      JOIN (SELECT service, resource, metric, MAX(date) AS d FROM daily_metrics
-           WHERE metric IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes') GROUP BY service, resource, metric) x
+           WHERE metric IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax') GROUP BY service, resource, metric) x
        ON m.service = x.service AND m.resource = x.resource AND m.metric = x.metric AND m.date = x.d`,
   ).all<any>();
 

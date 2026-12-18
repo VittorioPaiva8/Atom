@@ -31,6 +31,32 @@ export async function runCollection(env: Env, days: number) {
   // D1 aceita lotes; divide em blocos de 100 instruções.
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
 
+  // Amostras do servidor (RAM/CPU/conexões) → média e pico do dia
+  if (pg.samples.length) {
+    const date = now.slice(0, 10);
+    const ins = env.DB.prepare(
+      "INSERT INTO server_samples (at, service, mem_used, mem_total, load1, connections) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    await env.DB.batch([
+      ...pg.samples.map((x) => ins.bind(now, x.service, x.mem_used, x.mem_total, x.load1, x.connections)),
+      env.DB.prepare("DELETE FROM server_samples WHERE at < ?").bind(new Date(Date.now() - 120 * 86400_000).toISOString()),
+    ]);
+    for (const x of pg.samples) {
+      const agg = await env.DB.prepare(
+        `SELECT AVG(mem_used) AS mu, MAX(mem_used) AS mm, AVG(load1) AS la, MAX(load1) AS lm,
+                AVG(connections) AS ca, MAX(connections) AS cm
+           FROM server_samples WHERE service = ? AND substr(at, 1, 10) = ?`,
+      ).bind(x.service, date).first<Record<string, number | null>>();
+      const daily: [string, number | null | undefined][] = [
+        ["memUsedAvg", agg?.mu], ["memUsedMax", agg?.mm], ["loadAvg", agg?.la], ["loadMax", agg?.lm],
+        ["connectionsAvg", agg?.ca], ["connectionsMax", agg?.cm],
+      ];
+      await env.DB.batch(
+        daily.filter(([, v]) => v != null).map(([metric, v]) => upMetric.bind(date, x.service, "_servidor", metric, v, now)),
+      );
+    }
+  }
+
   await env.DB.prepare("UPDATE collect_runs SET finished_at = ?, ok = ?, rows = ?, errors = ? WHERE id = ?")
     .bind(new Date().toISOString(), errors.length ? 0 : 1, metrics.length, JSON.stringify(errors), run!.id)
     .run();
