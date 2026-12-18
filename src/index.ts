@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "./types";
 import { limitsFor } from "./limits";
 import { runCollection } from "./store";
+import { liveVm } from "./postgres";
 import { authMode, checkPassword, createSession, isAuthorized, SESSION_COOKIE, SESSION_HOURS } from "./auth";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -44,7 +45,19 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
-app.get("/api/me", (c) => c.json({ login: authMode(c.env) }));
+app.get("/api/me", (c) => c.json({ login: authMode(c.env), live: !!c.env.HD_VM }));
+
+/** Modo "Ao vivo": leitura instantânea da VM, sem gravar. */
+app.get("/api/live", async (c) => {
+  try {
+    const r = await liveVm(c.env);
+    if (!r) return c.json({ error: "Postgres da VM não configurado" }, 404);
+    c.header("Cache-Control", "no-store");
+    return c.json(r);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
+  }
+});
 
 const today = () => new Date().toISOString().slice(0, 10);
 const monthStart = () => today().slice(0, 8) + "01";

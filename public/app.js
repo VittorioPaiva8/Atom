@@ -347,6 +347,82 @@ async function loadResources() {
   renderResources();
 }
 
+// ---------- Ao vivo ----------
+const LIVE_MS = 5000;          // atualiza a cada 5 s
+const LIVE_POINTS = 60;        // 5 minutos de histórico na tela
+const LIVE_MAX_MIN = 30;       // pausa sozinho depois de 30 min (economiza requisições do Worker)
+const live = { timer: null, started: 0, prevCpu: null, hist: { cpu: [], mem: [], conn: [] }, on: false };
+
+function spark(values, max) {
+  const v = values.filter((x) => x != null);
+  if (v.length < 2) return `<svg class="spark" viewBox="0 0 100 36" preserveAspectRatio="none"></svg>`;
+  const top = max ?? Math.max(...v, 1);
+  const n = values.length;
+  const pts = values.map((x, i) => (x == null ? null : [(i / (n - 1)) * 100, 34 - (Math.min(x, top) / top) * 32]));
+  const ok = pts.filter(Boolean);
+  const line = "M" + ok.map((p) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`).join("L");
+  const area = `${line}L${ok[ok.length - 1][0].toFixed(2)},36L${ok[0][0].toFixed(2)},36Z`;
+  return `<svg class="spark" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="${area}"/><path class="l" d="${line}"/></svg>`;
+}
+const push = (arr, v) => { arr.push(v); if (arr.length > LIVE_POINTS) arr.shift(); };
+
+async function liveTick() {
+  if (document.hidden) return;
+  if (Date.now() - live.started > LIVE_MAX_MIN * 60_000) return stopLive(`pausado após ${LIVE_MAX_MIN} min`);
+  try {
+    const r = await api("/api/live");
+    let cpuPct = null;
+    if (r.cpuTicks && live.prevCpu) {
+      const dt = r.cpuTicks.total - live.prevCpu.total;
+      const di = r.cpuTicks.ocioso - live.prevCpu.ocioso;
+      if (dt > 0) cpuPct = Math.max(0, Math.min(100, (1 - di / dt) * 100));
+    }
+    live.prevCpu = r.cpuTicks;
+    const memPct = r.memTotal ? (r.memUsed / r.memTotal) * 100 : null;
+    if (r.cpuTicks) { if (cpuPct != null) push(live.hist.cpu, cpuPct); }
+    else push(live.hist.cpu, r.load1);
+    push(live.hist.mem, memPct);
+    push(live.hist.conn, r.connections.total);
+
+    const pct = (v) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+    const cpuTile = r.cpuTicks
+      ? { k: "CPU", v: cpuPct == null ? "…" : pct(cpuPct), n: `${r.cpus ?? "?"} núcleos · carga 1 min ${fmt(r.load1, "load")}`, s: spark(live.hist.cpu, 100) }
+      : { k: "CPU (carga de 1 min)", v: r.load1 == null ? "—" : fmt(r.load1, "load"), n: r.cpus ? `de ${r.cpus} núcleos · para ver em %, rode scripts/vm-atom-cpu.sql` : "falta a função atom_sistema()", s: spark(live.hist.cpu, r.cpus || null) };
+    const tiles = [
+      cpuTile,
+      { k: "RAM em uso", v: r.memUsed == null ? "—" : fmtBytes(r.memUsed), n: r.memTotal ? `de ${fmtBytes(r.memTotal)} (${pct(memPct)})` : "falta a função atom_sistema()", s: spark(live.hist.mem, 100) },
+      { k: "Conexões no Postgres", v: nf.format(r.connections.total), n: `${r.connections.active} ativas · ${r.connections.idle} paradas · máx. ${r.connections.max}`, s: spark(live.hist.conn) },
+      { k: "Conexões por banco", v: "", n: "", extra: `<ul class="dbconn">${r.connections.porBanco.map((d) => `<li><span>${esc(d.banco)}</span><b>${d.n}</b></li>`).join("") || "<li>nenhuma</li>"}</ul>` },
+    ];
+    document.getElementById("live-tiles").innerHTML = tiles.map((x) =>
+      `<div class="tile"><div class="k">${x.k}</div>${x.v !== "" ? `<div class="v">${x.v}</div>` : ""}${x.n ? `<div class="n">${esc(x.n)}</div>` : ""}${x.s ?? ""}${x.extra ?? ""}</div>`).join("");
+    document.getElementById("live-status").textContent = `· ${new Date(r.at).toLocaleTimeString("pt-BR")}`;
+  } catch (e) {
+    document.getElementById("live-status").textContent = `· erro: ${e.body?.error ?? e.message}`;
+  }
+}
+
+function startLive() {
+  document.getElementById("live-section").hidden = false;
+  if (live.on) return;
+  live.on = true;
+  live.started = Date.now();
+  live.prevCpu = null;
+  document.getElementById("live-dot").classList.add("on");
+  document.getElementById("btn-live").textContent = "Pausar";
+  liveTick();
+  live.timer = setInterval(liveTick, LIVE_MS);
+}
+function stopLive(msg = "pausado") {
+  live.on = false;
+  clearInterval(live.timer);
+  document.getElementById("live-dot").classList.remove("on");
+  document.getElementById("btn-live").textContent = "Retomar";
+  document.getElementById("live-status").textContent = `· ${msg}`;
+}
+document.getElementById("btn-live").addEventListener("click", () => (live.on ? stopLive() : startLive()));
+document.addEventListener("visibilitychange", () => { if (!document.hidden && live.on) { live.prevCpu = null; liveTick(); } });
+
 // ---------- Coleta manual ----------
 document.getElementById("btn-collect").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
@@ -375,6 +451,7 @@ async function start() {
     await loadAll();
     const me = await api("/api/me").catch(() => null);
     document.getElementById("btn-logout").hidden = me?.login !== "senha";
+    if (me?.live) startLive();
   } catch (e) {
     if (e.status === 401 && e.body?.login === "senha") return showLogin();
     const hint = e.status === 401 && e.body?.login === "local"
