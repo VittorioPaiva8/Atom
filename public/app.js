@@ -121,23 +121,32 @@ async function loadOverview() {
     .join("");
 
   // Cards de uso
-  document.getElementById("usage").innerHTML = o.usage
-    .map((u) => {
-      const s = status(u.pct, u.asOf != null);
-      const w = Math.min(u.pct, 1) * 100;
-      const color = s.cls === "none" ? "var(--track)" : `var(--${s.cls})`;
-      return `<div class="card">
-        <div class="row"><span class="label">${esc(u.label)}</span><span class="period">${PERIOD[u.period]}</span></div>
-        <div class="val"><b>${fmt(u.used, u.unit, true)}</b> de ${fmt(u.limit, u.unit, true)}</div>
-        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${u.limit}" aria-valuenow="${u.used}" aria-label="${esc(u.label)}">
-          <span style="width:${w}%;background:${color}"></span></div>
-        <div class="row">
-          <span class="status ${s.cls}"><span class="dot" aria-hidden="true">${s.icon}</span>${s.label}</span>
-          <span class="period">${(u.pct * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</span>
-        </div>
-      </div>`;
-    })
-    .join("");
+  document.getElementById("usage").innerHTML = o.usage.map(usageCard).join("");
+
+  // Bancos de dados (VM e Supabase)
+  const dbs = o.databases ?? [];
+  document.getElementById("db-section").hidden = !dbs.length;
+  document.getElementById("databases").innerHTML = dbs.map(usageCard).join("");
+  const sp = document.getElementById("supa-plan");
+  sp.hidden = !dbs.some((d) => d.service === "pg_supa");
+  sp.textContent = `Supabase ${o.supabasePlan === "pro" ? "Pro" : "Free"}`;
+}
+
+function usageCard(u) {
+  const hasLimit = u.limit != null && u.limit > 0;
+  const s = hasLimit ? status(u.pct, u.asOf != null) : { cls: "none", icon: "–", label: "Sem limite definido" };
+  const w = hasLimit ? Math.min(u.pct, 1) * 100 : 0;
+  const color = s.cls === "none" ? "var(--track)" : `var(--${s.cls})`;
+  return `<div class="card">
+    <div class="row"><span class="label">${esc(u.label)}</span><span class="period">${PERIOD[u.period]}</span></div>
+    <div class="val"><b>${fmt(u.used, u.unit, true)}</b>${hasLimit ? ` de ${fmt(u.limit, u.unit, true)}` : ""}</div>
+    <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${hasLimit ? u.limit : 0}" aria-valuenow="${u.used}" aria-label="${esc(u.label)}">
+      <span style="width:${w}%;background:${color}"></span></div>
+    <div class="row">
+      <span class="status ${s.cls}"><span class="dot" aria-hidden="true">${s.icon}</span>${s.label}</span>
+      <span class="period">${hasLimit ? (u.pct * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%" : ""}</span>
+    </div>
+  </div>`;
 }
 
 // ---------- Histórico ----------
@@ -155,6 +164,10 @@ const METRICS = [
   { service: "r2", metric: "classB", label: "R2 · operações Classe B", unit: "count" },
   { service: "kv", metric: "reads", label: "KV · leituras", unit: "count" },
   { service: "kv", metric: "writes", label: "KV · escritas", unit: "count" },
+  { service: "pg_vm", metric: "storageBytes", label: "Postgres VM · tamanho", unit: "bytes", server: true },
+  { service: "pg_vm", metric: "connections", label: "Postgres VM · conexões", unit: "count", server: true },
+  { service: "pg_supa", metric: "storageBytes", label: "Supabase · banco", unit: "bytes", server: true },
+  { service: "pg_supa", metric: "fileBytes", label: "Supabase · arquivos", unit: "bytes", server: true },
 ];
 let chartDays = 30;
 const sel = document.getElementById("metric");
@@ -177,7 +190,7 @@ function niceMax(v) {
 
 async function loadChart() {
   const m = METRICS[Number(sel.value)];
-  const h = await api(`/api/history?service=${m.service}&metric=${m.metric}&days=${chartDays}`);
+  const h = await api(`/api/history?service=${m.service}&metric=${m.metric}&days=${chartDays}${m.server ? "&resource=_servidor" : ""}`);
 
   // Preenche dias sem dado com 0 (exceto armazenamento, que fica com lacuna)
   const byDate = new Map(h.points.map((p) => [p.date, p.value]));
@@ -272,6 +285,8 @@ const RES = {
   d1: { label: "D1", cols: [["storageBytes", "Tamanho", "bytes"], ["rowsRead", "Linhas lidas (mês)", "count"], ["rowsWritten", "Linhas escritas (mês)", "count"]], info: () => "" },
   r2: { label: "R2", cols: [["storageBytes", "Tamanho", "bytes"], ["objects", "Objetos", "count"], ["classA", "Classe A (mês)", "count"], ["classB", "Classe B (mês)", "count"]], info: (i) => i?.location ?? "" },
   kv: { label: "KV", cols: [["storageBytes", "Tamanho", "bytes"], ["keys", "Chaves", "count"], ["reads", "Leituras (mês)", "count"], ["writes", "Escritas (mês)", "count"]], info: () => "" },
+  pg_vm: { label: "Postgres VM", cols: [["storageBytes", "Tamanho", "bytes"], ["connections", "Conexões", "count"]], info: (i) => (i?.versao ? `servidor · Postgres ${i.versao} · ${i.bancos} bancos` : "") },
+  pg_supa: { label: "Supabase", cols: [["storageBytes", "Tamanho", "bytes"], ["connections", "Conexões", "count"], ["fileBytes", "Arquivos", "bytes"]], info: (i) => (i?.versao ? `total · Postgres ${i.versao}` : "") },
   pages: { label: "Pages", cols: [], info: (i) => (i?.last_deploy ? `deploy ${fmtDateTime(i.last_deploy)} · ${i.last_status ?? "?"}${i.branch ? ` · ${i.branch}` : ""}` : "") },
 };
 let resources = [];
@@ -279,6 +294,7 @@ let resTab = "zones";
 
 function renderResources() {
   document.getElementById("res-tabs").innerHTML = Object.entries(RES)
+    .filter(([k]) => !k.startsWith("pg_") || resources.some((r) => r.service === k))
     .map(([k, v]) => {
       const n = resources.filter((r) => r.service === k).length;
       return `<button data-tab="${k}" class="${k === resTab ? "on" : ""}">${v.label} <span class="muted">${n}</span></button>`;

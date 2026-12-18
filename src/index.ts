@@ -75,6 +75,30 @@ app.get("/api/overview", async (c) => {
     }),
   );
 
+  // Bancos Postgres (VM e Supabase): último valor medido do servidor
+  const pgLatest = await db.prepare(
+    `SELECT m.service, m.metric, m.value AS v, m.date AS d FROM daily_metrics m
+     JOIN (SELECT service, metric, MAX(date) AS d FROM daily_metrics
+           WHERE service IN ('pg_vm', 'pg_supa') AND resource = '_servidor' GROUP BY service, metric) x
+       ON m.service = x.service AND m.metric = x.metric AND m.date = x.d
+     WHERE m.resource = '_servidor'`,
+  ).all<{ service: string; metric: string; v: number; d: string }>();
+  const pg = (service: string, metric: string) => pgLatest.results.find((r) => r.service === service && r.metric === metric);
+  const MB = 1e6;
+  const supaPaid = (c.env.SUPABASE_PLANO ?? "free") === "pro";
+  const dbCards: any[] = [];
+  const card = (service: string, metric: string, label: string, unit: "count" | "bytes", limit: number | null) => {
+    const r = pg(service, metric);
+    if (!r) return;
+    dbCards.push({ service, metric, label, unit, period: "current", limit, used: r.v, asOf: r.d, pct: limit ? r.v / limit : 0 });
+  };
+  const vmMax = pg("pg_vm", "maxConnections")?.v ?? null;
+  card("pg_vm", "storageBytes", "Postgres VM · tamanho total", "bytes", null);
+  card("pg_vm", "connections", "Postgres VM · conexões", "count", vmMax);
+  card("pg_supa", "storageBytes", "Supabase · banco", "bytes", supaPaid ? 8000 * MB : 500 * MB);
+  card("pg_supa", "fileBytes", "Supabase · arquivos (Storage)", "bytes", supaPaid ? 100_000 * MB : 1000 * MB);
+  card("pg_supa", "connections", "Supabase · conexões", "count", pg("pg_supa", "maxConnections")?.v ?? null);
+
   const traffic = await db.prepare(
     `SELECT metric, SUM(value) AS v FROM daily_metrics
      WHERE service = 'zones' AND date >= ? GROUP BY metric`,
@@ -88,6 +112,8 @@ app.get("/api/overview", async (c) => {
     plan: c.env.CF_PLAN,
     monthStart: monthStart(),
     usage,
+    databases: dbCards,
+    supabasePlan: supaPaid ? "pro" : "free",
     traffic: Object.fromEntries(traffic.results.map((r) => [r.metric, r.v])),
     lastRun: lastRun ? { ...lastRun, errors: JSON.parse(lastRun.errors ?? "[]") } : null,
   });
@@ -99,10 +125,16 @@ app.get("/api/history", async (c) => {
   const metric = c.req.query("metric") ?? "requests";
   const days = Math.min(Number(c.req.query("days") ?? 30), 366);
   const from = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
-  const rows = await c.env.DB.prepare(
-    `SELECT date, SUM(value) AS value FROM daily_metrics
-     WHERE service = ? AND metric = ? AND date >= ? GROUP BY date ORDER BY date`,
-  ).bind(service, metric, from).all();
+  const resource = c.req.query("resource");
+  const rows = resource
+    ? await c.env.DB.prepare(
+        `SELECT date, SUM(value) AS value FROM daily_metrics
+         WHERE service = ? AND metric = ? AND date >= ? AND resource = ? GROUP BY date ORDER BY date`,
+      ).bind(service, metric, from, resource).all()
+    : await c.env.DB.prepare(
+        `SELECT date, SUM(value) AS value FROM daily_metrics
+         WHERE service = ? AND metric = ? AND date >= ? AND resource <> '_servidor' GROUP BY date ORDER BY date`,
+      ).bind(service, metric, from).all();
   return c.json({ service, metric, from, points: rows.results });
 });
 
@@ -112,13 +144,13 @@ app.get("/api/resources", async (c) => {
   const inv = await db.prepare("SELECT * FROM inventory ORDER BY service, name").all<any>();
   const month = await db.prepare(
     `SELECT service, resource, metric, SUM(value) AS v FROM daily_metrics
-     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys')
+     WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes')
      GROUP BY service, resource, metric`,
   ).bind(monthStart()).all<any>();
   const latest = await db.prepare(
     `SELECT m.service, m.resource, m.metric, m.value AS v FROM daily_metrics m
      JOIN (SELECT service, resource, metric, MAX(date) AS d FROM daily_metrics
-           WHERE metric IN ('storageBytes', 'objects', 'keys') GROUP BY service, resource, metric) x
+           WHERE metric IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes') GROUP BY service, resource, metric) x
        ON m.service = x.service AND m.resource = x.resource AND m.metric = x.metric AND m.date = x.d`,
   ).all<any>();
 

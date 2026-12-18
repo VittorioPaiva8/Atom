@@ -1,5 +1,6 @@
 import type { Env } from "./types";
 import { collect } from "./cloudflare";
+import { collectPostgres } from "./postgres";
 
 /** Executa a coleta e grava no D1. */
 export async function runCollection(env: Env, days: number) {
@@ -7,7 +8,10 @@ export async function runCollection(env: Env, days: number) {
   const run = await env.DB.prepare("INSERT INTO collect_runs (started_at) VALUES (?) RETURNING id")
     .bind(startedAt).first<{ id: number }>();
 
-  const { metrics, inventory, errors } = await collect(env, days);
+  const [cf, pg] = await Promise.all([collect(env, days), collectPostgres(env)]);
+  const metrics = [...cf.metrics, ...pg.metrics];
+  const inventory = [...cf.inventory, ...pg.inventory];
+  const errors = [...cf.errors, ...pg.errors];
   const now = new Date().toISOString();
 
   const stmts: D1PreparedStatement[] = [];

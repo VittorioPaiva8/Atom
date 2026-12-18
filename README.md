@@ -38,11 +38,15 @@ Em **Settings → Secrets and variables → Actions** cadastre:
 
 | Nome | Tipo | O que é |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | Secret | Token de **deploy**: modelo "Edit Cloudflare Workers" + **D1: Edit** |
+| `CLOUDFLARE_API_TOKEN` | Secret | Token de **deploy**: modelo "Edit Cloudflare Workers" + **D1: Edit** + **Hyperdrive: Edit** |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | ID da conta Cloudflare |
 | `CF_API_TOKEN` | Secret | Token **somente leitura** do passo 1 abaixo (usado pelo coletor) |
 | `ATOM_SENHA` | Secret | Senha para entrar no painel (use 12+ caracteres) |
 | `CF_PLAN` | Variable (opcional) | `free` (padrão) ou `paid` |
+| `VM_ACCESS_CLIENT_ID` / `VM_ACCESS_CLIENT_SECRET` | Secret (opcional) | Service Token do Access do túnel do banco da VM (o mesmo do Alicerce) |
+| `ATOM_VM_DB_USER` / `ATOM_VM_DB_PASSWORD` | Secret (opcional) | Usuário só leitura do Atom no Postgres da VM (`GRANT pg_monitor`) |
+| `SUPABASE_DB_URL` | Secret (opcional) | Conexão do Supabase (Session pooler), de preferência com usuário só leitura |
+| `SUPABASE_NOME` / `SUPABASE_PLANO` | Variable (opcional) | Nome exibido (ex.: CAPFLOW) e `free` ou `pro` |
 | `ACCESS_TEAM` | Variable (opcional) | Só se for usar o Cloudflare Access em vez da senha |
 | `ACCESS_AUD` | Variable (opcional) | Só se for usar o Cloudflare Access em vez da senha |
 

@@ -21,13 +21,13 @@ export type CollectError = { step: string; message: string };
 
 // ---------- HTTP helpers ----------
 
-async function rest<T>(env: Env, path: string): Promise<T[]> {
+async function rest<T>(env: Env, path: string, perPage = 50): Promise<T[]> {
   const out: T[] = [];
   let page = 1;
   // Paginação simples (page/per_page). Para em 20 páginas por segurança.
   while (page <= 20) {
     const sep = path.includes("?") ? "&" : "?";
-    const res = await fetch(`${API}${path}${sep}page=${page}&per_page=50`, {
+    const res = await fetch(`${API}${path}${sep}page=${page}&per_page=${perPage}`, {
       headers: { Authorization: `Bearer ${env.CF_API_TOKEN}` },
     });
     const body = (await res.json()) as any;
@@ -304,7 +304,7 @@ export async function collect(env: Env, days: number) {
 
   // ----- Pages (só inventário + último deploy) -----
   await step("pages", async () => {
-    const projects = await rest<any>(env, `/accounts/${env.CF_ACCOUNT_ID}/pages/projects`);
+    const projects = await rest<any>(env, `/accounts/${env.CF_ACCOUNT_ID}/pages/projects`, 10);
     for (const p of projects) {
       const d = p.latest_deployment;
       inventory.push({
