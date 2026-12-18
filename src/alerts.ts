@@ -9,7 +9,34 @@ const num = (v: string | undefined, d: number) => (v && !isNaN(Number(v)) ? Numb
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const gb = (b: number) => `${(b / 1e9).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} GB`;
 
-export async function sendChat(env: Env, text: string): Promise<boolean> {
+export function alertChannels(env: Env): string[] {
+  const c: string[] = [];
+  if (env.ALERTA_EMAIL_URL && env.ALERTA_EMAIL_CHAVE) c.push("e-mail");
+  if (env.ALERTA_GCHAT_WEBHOOK) c.push("Google Chat");
+  return c;
+}
+
+/** E-mail pelo Apps Script da Controladoria (Gmail). O destinatário fica fixo no script. */
+async function sendEmail(env: Env, text: string): Promise<boolean> {
+  if (!env.ALERTA_EMAIL_URL || !env.ALERTA_EMAIL_CHAVE) return false;
+  const plain = text.replace(/\*/g, "");
+  const m = plain.match(/^(\S+)\s+Atom([^:]*):\s*([\s\S]*)$/);
+  const assunto = (m ? `[Atom${m[2]}] ${m[1]} ${m[3]}` : `[Atom] ${plain}`).slice(0, 150);
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px">
+    <p style="font-size:16px">${plain.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>
+    <p style="color:#666">Horário: ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}<br>
+    Painel: <a href="https://atom.controladoria2.workers.dev">atom.controladoria2.workers.dev</a></p></div>`;
+  const res = await fetch(env.ALERTA_EMAIL_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chave: env.ALERTA_EMAIL_CHAVE, assunto, texto: plain, html }),
+    redirect: "follow",
+  });
+  const body = await res.text().catch(() => "");
+  return res.ok && body.trim() === "ok";
+}
+
+async function sendGChat(env: Env, text: string): Promise<boolean> {
   if (!env.ALERTA_GCHAT_WEBHOOK) return false;
   const res = await fetch(env.ALERTA_GCHAT_WEBHOOK, {
     method: "POST",
@@ -17,6 +44,12 @@ export async function sendChat(env: Env, text: string): Promise<boolean> {
     body: JSON.stringify({ text }),
   });
   return res.ok;
+}
+
+/** Envia por todos os canais configurados; true se pelo menos um entregou. */
+export async function sendChat(env: Env, text: string): Promise<boolean> {
+  const r = await Promise.all([sendEmail(env, text).catch(() => false), sendGChat(env, text).catch(() => false)]);
+  return r.some(Boolean);
 }
 
 type State = { key: string; firing: number; count: number; since: string | null; last_sent: string | null; message: string | null; meta: string | null };

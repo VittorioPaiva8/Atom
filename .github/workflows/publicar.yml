@@ -32,6 +32,8 @@ jobs:
       ATOM_VM_BANCOS: ${{ vars.ATOM_VM_BANCOS }}
       # Alertas e monitor de sistemas (opcionais)
       ALERTA_GCHAT_WEBHOOK: ${{ secrets.ALERTA_GCHAT_WEBHOOK }}
+      ALERTA_EMAIL_URL: ${{ secrets.ALERTA_EMAIL_URL }}
+      ALERTA_EMAIL_CHAVE: ${{ secrets.ALERTA_EMAIL_CHAVE }}
       ATOM_SITES: ${{ vars.ATOM_SITES }}
       ALERTA_RAM: ${{ vars.ALERTA_RAM }}
       ALERTA_DISCO: ${{ vars.ALERTA_DISCO }}
@@ -160,7 +162,7 @@ jobs:
       - name: Guardar configuração de alertas e monitor no Worker
         if: steps.check.outputs.ok == 'true'
         run: |
-          [ -z "$ALERTA_GCHAT_WEBHOOK" ] && echo "::warning::Sem ALERTA_GCHAT_WEBHOOK: os alertas aparecem no painel, mas não chegam no Google Chat."
-          for v in ALERTA_GCHAT_WEBHOOK ATOM_SITES ALERTA_RAM ALERTA_DISCO ALERTA_CPU ALERTA_CONEXOES; do
+          if [ -z "$ALERTA_EMAIL_URL" ] && [ -z "$ALERTA_GCHAT_WEBHOOK" ]; then echo "::warning::Sem ALERTA_EMAIL_URL/ALERTA_EMAIL_CHAVE: os alertas aparecem no painel, mas não chegam por e-mail."; fi
+          for v in ALERTA_EMAIL_URL ALERTA_EMAIL_CHAVE ALERTA_GCHAT_WEBHOOK ATOM_SITES ALERTA_RAM ALERTA_DISCO ALERTA_CPU ALERTA_CONEXOES; do
             if [ -n "${!v}" ]; then printf '%s' "${!v}" | npx wrangler secret put "$v" > /dev/null && echo "$v gravado"; fi
           done
