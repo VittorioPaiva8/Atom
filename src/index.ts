@@ -2,15 +2,49 @@ import { Hono } from "hono";
 import type { Env } from "./types";
 import { limitsFor } from "./limits";
 import { runCollection } from "./store";
-import { isAuthorized } from "./auth";
+import { authMode, checkPassword, createSession, isAuthorized, SESSION_COOKIE, SESSION_HOURS } from "./auth";
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Tudo em /api exige Cloudflare Access (ou localhost em desenvolvimento).
+const MAX_FAILURES = 10; // por IP, a cada 15 minutos
+
+/** Login com senha (quando ADMIN_PASSWORD está configurada). */
+app.post("/api/login", async (c) => {
+  if (!c.env.ADMIN_PASSWORD) return c.json({ error: "Login com senha não está ligado" }, 400);
+  const ip = c.req.header("CF-Connecting-IP") ?? "?";
+  const since = new Date(Date.now() - 15 * 60_000).toISOString();
+  const fails = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM login_failures WHERE ip = ? AND at >= ?")
+    .bind(ip, since).first<{ n: number }>();
+  if ((fails?.n ?? 0) >= MAX_FAILURES) {
+    return c.json({ error: "Muitas tentativas. Espere 15 minutos." }, 429);
+  }
+  const body = await c.req.json<{ senha?: string }>().catch(() => ({} as { senha?: string }));
+  if (!(await checkPassword(c.env, String(body.senha ?? "")))) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO login_failures (ip, at) VALUES (?, ?)").bind(ip, new Date().toISOString()),
+      c.env.DB.prepare("DELETE FROM login_failures WHERE at < ?").bind(since),
+    ]);
+    return c.json({ error: "Senha incorreta" }, 401);
+  }
+  const value = await createSession(c.env);
+  c.header("Set-Cookie", `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`);
+  return c.json({ ok: true });
+});
+
+app.post("/api/logout", (c) => {
+  c.header("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`);
+  return c.json({ ok: true });
+});
+
+// O resto de /api exige login (senha ou Cloudflare Access; localhost em desenvolvimento).
 app.use("/api/*", async (c, next) => {
-  if (!(await isAuthorized(c.req.raw, c.env))) return c.json({ error: "unauthorized" }, 401);
+  if (!(await isAuthorized(c.req.raw, c.env))) {
+    return c.json({ error: "unauthorized", login: authMode(c.env) }, 401);
+  }
   await next();
 });
+
+app.get("/api/me", (c) => c.json({ login: authMode(c.env) }));
 
 const today = () => new Date().toISOString().slice(0, 10);
 const monthStart = () => today().slice(0, 8) + "01";

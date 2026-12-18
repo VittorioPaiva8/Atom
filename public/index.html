@@ -18,6 +18,7 @@
     <div class="top-actions">
       <span id="last-run" class="muted">—</span>
       <button id="btn-collect" class="btn">Atualizar agora</button>
+      <button id="btn-logout" class="btn btn-ghost" hidden>Sair</button>
     </div>
   </header>
 
@@ -68,6 +69,17 @@
       <div class="panel"><div id="resources"></div></div>
     </section>
   </main>
+
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="login-box">
+      <span class="logo" aria-hidden="true">⚛</span>
+      <h2>Entrar no Atom</h2>
+      <label for="login-senha">Senha</label>
+      <input id="login-senha" type="password" autocomplete="current-password" required />
+      <p id="login-erro" class="login-erro" role="alert"></p>
+      <button class="btn" type="submit">Entrar</button>
+    </form>
+  </div>
 
   <div id="tooltip" class="tooltip" hidden></div>
   <script src="/app.js" type="module"></script>

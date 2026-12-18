@@ -6,4 +6,5 @@ export interface Env {
   CF_PLAN: string; // "free" | "paid"
   ACCESS_TEAM: string;
   ACCESS_AUD: string;
+  ADMIN_PASSWORD: string; // senha do painel (segredo)
 }

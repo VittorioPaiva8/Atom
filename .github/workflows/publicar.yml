@@ -19,6 +19,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # Token somente leitura que o Atom usa para coletar o uso
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      # Senha do painel (login próprio do Atom)
+      ATOM_SENHA: ${{ secrets.ATOM_SENHA }}
       # Opcionais: podem ficar em Variables ou em Secrets
       CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CF_PLAN: ${{ vars.CF_PLAN || secrets.CF_PLAN || 'free' }}
@@ -39,8 +41,11 @@ jobs:
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
-          if [ -z "$ACCESS_TEAM" ] || [ -z "$ACCESS_AUD" ]; then
-            echo "::warning::ACCESS_TEAM/ACCESS_AUD vazios: o painel abre, mas a API não responde até configurar o Cloudflare Access."
+          if [ -z "$ATOM_SENHA" ] && { [ -z "$ACCESS_TEAM" ] || [ -z "$ACCESS_AUD" ]; }; then
+            echo "::warning::Nenhum login configurado: cadastre o secret ATOM_SENHA. Sem ele o painel não mostra dados."
+          fi
+          if [ -n "$ATOM_SENHA" ] && [ ${#ATOM_SENHA} -lt 12 ]; then
+            echo "::warning::ATOM_SENHA tem menos de 12 caracteres. Use uma senha mais longa."
           fi
 
       - uses: actions/checkout@v5
@@ -111,3 +116,7 @@ jobs:
       - name: Guardar token de leitura no Worker
         if: steps.check.outputs.ok == 'true'
         run: printf '%s' "$CF_API_TOKEN" | npx wrangler secret put CF_API_TOKEN
+
+      - name: Guardar senha do painel no Worker
+        if: steps.check.outputs.ok == 'true' && env.ATOM_SENHA != ''
+        run: printf '%s' "$ATOM_SENHA" | npx wrangler secret put ADMIN_PASSWORD

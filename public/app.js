@@ -18,11 +18,59 @@ const fmtDateTime = (iso) =>
   new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+class ApiError extends Error {
+  constructor(status, body) {
+    super(`${status} ${typeof body === "string" ? body : JSON.stringify(body)}`);
+    this.status = status;
+    this.body = body;
+  }
+}
+
 async function api(path, opts) {
-  const res = await fetch(path, opts);
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  const res = await fetch(path, { credentials: "same-origin", ...opts });
+  if (!res.ok) {
+    const text = await res.text();
+    let body = text;
+    try { body = JSON.parse(text); } catch {}
+    throw new ApiError(res.status, body);
+  }
   return res.json();
 }
+
+// ---------- Login ----------
+function showLogin(msg = "") {
+  document.getElementById("login").hidden = false;
+  document.getElementById("login-erro").textContent = msg;
+  document.getElementById("login-senha").focus();
+}
+
+document.getElementById("login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const input = document.getElementById("login-senha");
+  const btn = ev.target.querySelector("button");
+  btn.disabled = true;
+  try {
+    await api("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ senha: input.value }),
+    });
+    input.value = "";
+    document.getElementById("login").hidden = true;
+    document.getElementById("alerts").innerHTML = "";
+    await start();
+  } catch (e) {
+    showLogin(e.body?.error ?? "Não foi possível entrar");
+    input.select();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btn-logout").addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" }).catch(() => {});
+  location.reload();
+});
 
 // ---------- Status ----------
 function status(pct, hasData) {
@@ -285,6 +333,17 @@ async function loadAll() {
 }
 let rt;
 window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(loadChart, 150); });
-loadAll().catch((e) => {
-  document.getElementById("alerts").innerHTML = `<div class="alert"><div><b>Erro ao carregar:</b> <code>${esc(e.message)}</code></div></div>`;
-});
+async function start() {
+  try {
+    await loadAll();
+    const me = await api("/api/me").catch(() => null);
+    document.getElementById("btn-logout").hidden = me?.login !== "senha";
+  } catch (e) {
+    if (e.status === 401 && e.body?.login === "senha") return showLogin();
+    const hint = e.status === 401 && e.body?.login === "local"
+      ? " — nenhum login configurado: cadastre o secret ATOM_SENHA no GitHub e publique de novo."
+      : "";
+    document.getElementById("alerts").innerHTML = `<div class="alert"><div><b>Erro ao carregar:</b> <code>${esc(e.message)}</code>${esc(hint)}</div></div>`;
+  }
+}
+start();

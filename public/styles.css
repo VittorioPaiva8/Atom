@@ -146,3 +146,24 @@ tr:last-child td { border-bottom: 0; }
   main { padding: 16px; }
   #last-run { display: none; }
 }
+
+/* ---------- Login ---------- */
+.btn-ghost { background: transparent; color: var(--text-primary); border: 1px solid var(--border); }
+.login {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+  background: var(--bg); padding: 16px;
+}
+.login[hidden] { display: none; }
+.login-box {
+  width: min(340px, 100%); display: flex; flex-direction: column; gap: 10px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 28px;
+}
+.login-box .logo { align-self: flex-start; }
+.login-box h2 { margin: 4px 0 6px; }
+.login-box label { font-size: 13px; color: var(--text-secondary); }
+.login-box input {
+  font: inherit; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text-primary);
+}
+.login-box input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.login-erro { min-height: 1.2em; margin: 0; font-size: 13px; color: #e5484d; }
