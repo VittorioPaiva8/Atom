@@ -13,6 +13,8 @@ export interface Env {
   SUPABASE_PLANO?: string; // "free" | "pro"
   ATOM_SITES?: string; // URLs extras para monitorar, separadas por vírgula
   ALERTA_GCHAT_WEBHOOK?: string; // webhook do espaço do Google Chat (segredo)
+  ALERTA_EMAIL_URL?: string; // URL do Apps Script que envia o e-mail (segredo)
+  ALERTA_EMAIL_CHAVE?: string; // chave combinada com o Apps Script (segredo)
   ALERTA_RAM?: string; // % (padrão 90)
   ALERTA_DISCO?: string; // % (padrão 85)
   ALERTA_CPU?: string; // % da carga sobre os núcleos (padrão 90)

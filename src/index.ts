@@ -6,7 +6,7 @@ import { liveVm } from "./postgres";
 import { computeUsage } from "./usage";
 import { checkSites } from "./sites";
 import { raioxReport } from "./raiox";
-import { activeAlerts, evaluateAlerts, sendChat } from "./alerts";
+import { activeAlerts, alertChannels, evaluateAlerts, sendChat } from "./alerts";
 import { authMode, checkPassword, createSession, isAuthorized, SESSION_COOKIE, SESSION_HOURS } from "./auth";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -263,12 +263,12 @@ app.get("/api/sites", async (c) => {
 app.get("/api/raiox", async (c) => c.json(await raioxReport(c.env)));
 
 app.get("/api/alertas", async (c) =>
-  c.json({ ativos: await activeAlerts(c.env), canal: c.env.ALERTA_GCHAT_WEBHOOK ? "Google Chat" : null }));
+  c.json({ ativos: await activeAlerts(c.env), canal: alertChannels(c.env).join(" e ") || null }));
 
 app.post("/api/alertas/teste", async (c) => {
-  if (!c.env.ALERTA_GCHAT_WEBHOOK) return c.json({ error: "Webhook do Google Chat não configurado (secret ALERTA_GCHAT_WEBHOOK)" }, 400);
+  if (!alertChannels(c.env).length) return c.json({ error: "Nenhum canal de alerta configurado (secrets ALERTA_EMAIL_URL e ALERTA_EMAIL_CHAVE)" }, 400);
   const ok = await sendChat(c.env, "🧪 *Atom:* teste de alerta. Se você está lendo isto, os avisos vão chegar aqui.");
-  return ok ? c.json({ ok }) : c.json({ error: "O Google Chat recusou a mensagem. Confira o webhook." }, 502);
+  return ok ? c.json({ ok }) : c.json({ error: "O envio falhou. Confira a URL do Apps Script e a chave (as duas têm que ser iguais às do script)." }, 502);
 });
 
 /** Roda o monitor na hora (testes dos sistemas + alertas). */

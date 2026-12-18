@@ -442,11 +442,11 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && li
 const ALERT_NAMES = { "vm:banco": "Banco da VM", "vm:ram": "RAM", "vm:cpu": "CPU", "vm:conexoes": "Conexões", "vm:travas": "Travas", "vm:disco": "Disco", coleta: "Coleta" };
 async function loadAlerts() {
   const a = await api("/api/alertas");
-  document.getElementById("alert-canal").textContent = a.canal ? `avisos no ${a.canal}` : "sem Google Chat";
+  document.getElementById("alert-canal").textContent = a.canal ? `avisos por ${a.canal}` : "avisos desligados";
   document.getElementById("btn-alert-test").hidden = !a.canal;
   document.getElementById("alert-list").innerHTML = a.ativos.length
     ? `<div class="alert"><div>${a.ativos.map((x) => `<div><b>${esc(ALERT_NAMES[x.key] ?? (x.key.startsWith("site:") ? "Sistema" : x.key.startsWith("cf:") ? "Limite" : x.key))}:</b> ${esc(x.message)} <span class="muted">· desde ${fmtDateTime(x.since)}</span></div>`).join("")}</div></div>`
-    : `<div class="alert-ok">✓ Nenhum alerta ativo. ${a.canal ? "Se algo der errado, o aviso chega no Google Chat." : "Para receber avisos no Google Chat, cadastre o secret ALERTA_GCHAT_WEBHOOK."}</div>`;
+    : `<div class="alert-ok">✓ Nenhum alerta ativo. ${a.canal ? `Se algo der errado, o aviso chega por ${a.canal}.` : "Para receber avisos por e-mail, configure o Apps Script (veja o README)."}</div>`;
 }
 document.getElementById("btn-alert-test").addEventListener("click", async (e) => {
   const b = e.currentTarget; b.disabled = true;
