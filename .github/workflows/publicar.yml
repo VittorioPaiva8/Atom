@@ -1,0 +1,92 @@
+name: Publicar Atom
+
+# Roda sozinho a cada push na main e também pelo botão "Run workflow" na aba Actions.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publicar-atom
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      # Wrangler usa estes dois para falar com a Cloudflare (token de deploy)
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Token somente leitura que o Atom usa para coletar o uso
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      # Opcionais: podem ficar em Variables ou em Secrets
+      CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_PLAN: ${{ vars.CF_PLAN || secrets.CF_PLAN || 'free' }}
+      ACCESS_TEAM: ${{ vars.ACCESS_TEAM || secrets.ACCESS_TEAM }}
+      ACCESS_AUD: ${{ vars.ACCESS_AUD || secrets.ACCESS_AUD }}
+    steps:
+      - name: Conferir segredos
+        id: check
+        run: |
+          faltam=""
+          [ -z "$CLOUDFLARE_API_TOKEN" ] && faltam="$faltam CLOUDFLARE_API_TOKEN"
+          [ -z "$CLOUDFLARE_ACCOUNT_ID" ] && faltam="$faltam CLOUDFLARE_ACCOUNT_ID"
+          [ -z "$CF_API_TOKEN" ] && faltam="$faltam CF_API_TOKEN"
+          if [ -n "$faltam" ]; then
+            echo "::warning::Faltam os segredos:$faltam (Settings > Secrets and variables > Actions). Nada foi publicado."
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then exit 1; fi
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -z "$ACCESS_TEAM" ] || [ -z "$ACCESS_AUD" ]; then
+            echo "::warning::ACCESS_TEAM/ACCESS_AUD vazios: o painel abre, mas a API não responde até configurar o Cloudflare Access."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        if: steps.check.outputs.ok == 'true'
+        run: npm ci
+
+      - name: Conferir tipos
+        if: steps.check.outputs.ok == 'true'
+        run: npm run typecheck
+
+      - name: Criar banco D1 (se ainda não existir)
+        if: steps.check.outputs.ok == 'true'
+        id: d1
+        run: |
+          set -euo pipefail
+          id=$(npx wrangler d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})')
+          if [ -z "$id" ]; then
+            echo "Criando banco D1 atom..."
+            npx wrangler d1 create atom
+            id=$(npx wrangler d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const d=j.find(x=>x.name==="atom");process.stdout.write(d?d.uuid:"")})')
+          fi
+          [ -n "$id" ] || { echo "::error::Não consegui obter o ID do banco D1 atom"; exit 1; }
+          echo "Banco D1 atom: $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Preencher configuração
+        if: steps.check.outputs.ok == 'true'
+        run: node scripts/ci-config.mjs "${{ steps.d1.outputs.id }}"
+
+      - name: Criar/atualizar tabelas
+        if: steps.check.outputs.ok == 'true'
+        run: npx wrangler d1 migrations apply atom --remote
+
+      - name: Publicar Worker
+        if: steps.check.outputs.ok == 'true'
+        run: npx wrangler deploy
+
+      - name: Guardar token de leitura no Worker
+        if: steps.check.outputs.ok == 'true'
+        run: printf '%s' "$CF_API_TOKEN" | npx wrangler secret put CF_API_TOKEN
