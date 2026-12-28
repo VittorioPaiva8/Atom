@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import { cycleStart } from "./usage";
 
 /** Acha o banco da VM de um sistema: mapa manual (ATOM_MAPA "permuta=permutas,..."), nome igual, plural ou prefixo. */
 async function bancoDoSistema(env: Env, nome: string): Promise<string | null> {
@@ -22,7 +23,7 @@ async function bancoDoSistema(env: Env, nome: string): Promise<string | null> {
 export async function sistemaReport(env: Env, nome: string, dias: number) {
   const db = env.DB;
   const from = new Date(Date.now() - (dias - 1) * 86400_000).toISOString().slice(0, 10);
-  const monthStart = new Date().toISOString().slice(0, 8) + "01";
+  const monthStart = cycleStart(env);
 
   // Worker: requisições, erros e subrequisições por dia
   const wk = (await db.prepare(

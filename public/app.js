@@ -88,7 +88,7 @@ function status(pct, hasData) {
   if (pct >= 0.7) return { cls: "warning", icon: "!", label: "Atenção" };
   return { cls: "good", icon: "✓", label: "OK" };
 }
-const PERIOD = { day: "hoje (UTC)", month: "este mês", current: "atual" };
+let PERIOD = { day: "hoje (UTC)", month: "este mês", current: "atual" };
 
 // ---------- Visão geral ----------
 async function loadOverview() {
@@ -96,6 +96,7 @@ async function loadOverview() {
 
   document.getElementById("plan").textContent = o.plan === "paid" ? "Workers Paid" : "Free";
   document.getElementById("traffic-period").textContent = `· desde ${fmtDate(o.monthStart)}`;
+  PERIOD = { ...PERIOD, month: o.cicloDia > 1 ? `ciclo desde ${fmtDate(o.monthStart)}` : "este mês" };
 
   // Última coleta + erros
   const lr = document.getElementById("last-run");
@@ -591,8 +592,8 @@ function renderSistema(r) {
     tiles.push({ k: "Disponível", v: upPct(s.up24), n: `24 h · ${upPct(s.up7)} em 7 dias` });
   }
   if (w.existe) {
-    tiles.push({ k: "Requisições no mês", v: compact.format(req), n: `${nf.format(req)} no total` });
-    tiles.push({ k: "Erros no mês", v: compact.format(err), n: req ? `${((err / req) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% das requisições` : "—" });
+    tiles.push({ k: "Requisições no ciclo", v: compact.format(req), n: `${nf.format(req)} no total` });
+    tiles.push({ k: "Erros no ciclo", v: compact.format(err), n: req ? `${((err / req) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% das requisições` : "—" });
   }
   if (b) {
     tiles.push({ k: "Tamanho do banco", v: b.tamanhoAtual == null ? "—" : fmtBytes(b.tamanhoAtual),

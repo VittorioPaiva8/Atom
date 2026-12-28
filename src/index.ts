@@ -3,7 +3,7 @@ import type { Env } from "./types";
 import { limitsFor } from "./limits";
 import { runCollection } from "./store";
 import { liveVm } from "./postgres";
-import { computeUsage } from "./usage";
+import { computeUsage, cycleStart } from "./usage";
 import { checkSites } from "./sites";
 import { raioxReport } from "./raiox";
 import { sistemaReport } from "./sistema";
@@ -65,7 +65,6 @@ app.get("/api/live", async (c) => {
 });
 
 const today = () => new Date().toISOString().slice(0, 10);
-const monthStart = () => today().slice(0, 8) + "01";
 
 /** Cards de uso x limite do plano + totais de tráfego. */
 app.get("/api/overview", async (c) => {
@@ -107,7 +106,7 @@ app.get("/api/overview", async (c) => {
   const traffic = await db.prepare(
     `SELECT metric, SUM(value) AS v FROM daily_metrics
      WHERE service = 'zones' AND date >= ? GROUP BY metric`,
-  ).bind(monthStart()).all<{ metric: string; v: number }>();
+  ).bind(cycleStart(c.env)).all<{ metric: string; v: number }>();
 
   const lastRun = await db.prepare(
     "SELECT * FROM collect_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
@@ -115,7 +114,8 @@ app.get("/api/overview", async (c) => {
 
   return c.json({
     plan: c.env.CF_PLAN,
-    monthStart: monthStart(),
+    monthStart: cycleStart(c.env),
+    cicloDia: Number(c.env.CF_CICLO_DIA) || 1,
     usage,
     databases: dbCards,
     vm: pg("pg_vm", "pgUptimeSec")
@@ -163,7 +163,7 @@ app.get("/api/resources", async (c) => {
     `SELECT service, resource, metric, SUM(value) AS v FROM daily_metrics
      WHERE date >= ? AND metric NOT IN ('storageBytes', 'objects', 'keys', 'connections', 'maxConnections', 'fileBytes', 'memTotal', 'memUsed', 'load1', 'cpus', 'uptimeSec', 'pgUptimeSec', 'memUsedAvg', 'memUsedMax', 'loadAvg', 'loadMax', 'connectionsAvg', 'connectionsMax', 'diskTotal', 'diskUsed')
      GROUP BY service, resource, metric`,
-  ).bind(monthStart()).all<any>();
+  ).bind(cycleStart(c.env)).all<any>();
   const latest = await db.prepare(
     `SELECT m.service, m.resource, m.metric, m.value AS v FROM daily_metrics m
      JOIN (SELECT service, resource, metric, MAX(date) AS d FROM daily_metrics

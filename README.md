@@ -42,7 +42,8 @@ Em **Settings → Secrets and variables → Actions** cadastre:
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | ID da conta Cloudflare |
 | `CF_API_TOKEN` | Secret | Token **somente leitura** do passo 1 abaixo (usado pelo coletor) |
 | `ATOM_SENHA` | Secret | Senha para entrar no painel (use 12+ caracteres) |
-| `CF_PLAN` | Variable (opcional) | `free` (padrão) ou `paid` |
+| `CF_PLAN` | Variable (opcional) | `paid` (padrão desta conta) ou `free` |
+| `CF_CICLO_DIA` | Variable (opcional) | Dia em que começa o ciclo de cobrança da Cloudflare (padrão 24) |
 | `VM_ACCESS_CLIENT_ID` / `VM_ACCESS_CLIENT_SECRET` | Secret (opcional) | Service Token do Access do túnel do banco da VM (o mesmo do Alicerce) |
 | `ATOM_VM_DB_USER` / `ATOM_VM_DB_PASSWORD` | Secret (opcional) | Usuário só leitura do Atom no Postgres da VM (`GRANT pg_monitor`) |
 | `SUPABASE_DB_URL` | Secret (opcional) | Conexão do Supabase (Session pooler), de preferência com usuário só leitura |

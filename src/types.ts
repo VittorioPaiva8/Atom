@@ -3,7 +3,8 @@ export interface Env {
   ASSETS: Fetcher;
   CF_API_TOKEN: string;
   CF_ACCOUNT_ID: string;
-  CF_PLAN: string; // "free" | "paid"
+  CF_PLAN: string;
+  CF_CICLO_DIA?: string; // dia em que começa o ciclo de cobrança da Cloudflare (ex.: 24) // "free" | "paid"
   ACCESS_TEAM: string;
   ACCESS_AUD: string;
   ADMIN_PASSWORD: string; // senha do painel (segredo)
