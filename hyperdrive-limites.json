@@ -1,0 +1,11 @@
+{
+  "_comentario": "Máximo de conexões que cada Hyperdrive pode abrir no Postgres da VM (max_connections = 100). O workflow do Atom aplica isto a cada publicação. Nomes com 'teste' ficam com o valor de 'teste'. Hyperdrives fora da lista não são mexidos.",
+  "limites": {
+    "alicerce-db": 20,
+    "nexo-db": 20,
+    "fornecimento-db": 10,
+    "permutas-db": 10
+  },
+  "teste": 5,
+  "atom": 5
+}
