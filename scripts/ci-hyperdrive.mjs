@@ -45,6 +45,8 @@ for (const a of alvos) {
       access_client_secret: e.VM_ACCESS_CLIENT_SECRET,
     },
     caching: { disabled: true }, // números sempre atuais
+    // O Atom faz poucas consultas: 5 conexões (o mínimo) bastam e não ocupam o Postgres da VM à toa
+    origin_connection_limit: 5,
   };
   const found = existentes.find((c) => c.name === a.nome);
   let id;
