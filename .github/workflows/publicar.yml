@@ -139,6 +139,10 @@ jobs:
         if: steps.check.outputs.ok == 'true' && steps.check.outputs.vm == 'true'
         run: node scripts/ci-hyperdrive.mjs
 
+      - name: Limite de conexões dos Hyperdrives da conta
+        if: steps.check.outputs.ok == 'true'
+        run: node scripts/ci-hyperdrive-limites.mjs
+
       - name: Criar/atualizar tabelas
         if: steps.check.outputs.ok == 'true'
         run: npx wrangler d1 migrations apply atom --remote
